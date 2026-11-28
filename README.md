@@ -66,7 +66,7 @@ Lots of Search Console MCP servers exist. Most of them pass Google's raw JSON to
 - **Right about your property.** `example.com`, `https://www.example.com/blog/post` and `sc-domain:example.com` all resolve to the right property, every time. It never picks `myexample.com`, and it asks when it can't tell.
 - **The 2026 API.** Hourly data, Google's branded query classification, `webMultimodal` (Lens and Circle to Search), and multi-value country and device filters.
 - **Safe by default.** It's read-only unless you opt in. There's no telemetry, it never talks to a server of ours, and tokens are stored with 0600 permissions.
-- **Tested.** 158 tests cover pagination boundaries (exactly 25,000 rows), timezone edges, retries, multi-account routing and installer edge cases. CI runs on Linux, macOS and Windows.
+- **Tested.** 163 tests, plus runs against real Search Console accounts. They cover pagination boundaries (exactly 25,000 rows), timezone edges, retries, multi-account routing and installer edge cases. CI runs on Linux, macOS and Windows.
 
 ## Tools
 
@@ -105,15 +105,18 @@ It also ships five prompts your app can show as shortcuts: **SEO report**, **Why
 npx -y @xevrion/gsc-mcp setup
 ```
 
-Google requires each person to have a free "OAuth client", which is a key that lets an app ask for your permission. Setup walks you through making one. It's five clicks in Google Cloud, and setup opens each page for you:
+Google requires each person to have a free "OAuth client", which is a key that lets an app ask for your permission. It lives in a Google Cloud project. That sounds heavy, but it's free and needs no billing or card, and your data still goes straight from Google to your computer. Setup opens each page for you:
 
 1. [Create a project](https://console.cloud.google.com/projectcreate) (any name)
 2. [Turn on the Search Console API](https://console.cloud.google.com/apis/library/searchconsole.googleapis.com)
-3. [Consent screen](https://console.cloud.google.com/auth/branding): app name, your email, audience **External**
-4. [Audience](https://console.cloud.google.com/auth/audience): click **Publish app**. If you skip this, Google signs you out every 7 days.
-5. [Create a client](https://console.cloud.google.com/auth/clients/create): type **Desktop app**, then **Download JSON**
+3. [Get started](https://console.cloud.google.com/auth/overview/create): app name, your email, audience **External**, agree, Create
+4. [Branding](https://console.cloud.google.com/auth/branding): Google won't publish the app without a home page and privacy policy, so you can use this project's: home page `https://github.com/xevrion/gsc-mcp`, privacy policy `https://github.com/xevrion/gsc-mcp/blob/main/PRIVACY.md`, authorised domain `github.com`. Save.
+5. [Audience](https://console.cloud.google.com/auth/audience): click **Publish app**. If you skip this, Google signs you out every 7 days.
+6. [Create a client](https://console.cloud.google.com/auth/clients/create): type **Desktop app**, then **Download JSON**
 
-Setup notices the file in your Downloads folder and opens Google sign-in. Google may warn that the app is unverified. That's expected, because it's your own app: click **Advanced**, then **Go to ... (unsafe)**.
+Setup notices the file in your Downloads folder and opens Google sign-in. (On macOS your terminal may ask for permission to read Downloads. If you say no, setup lets you paste the file path instead.) Google may warn that the app is unverified. That's expected, because it's your own app: click **Advanced**, then **Go to ... (unsafe)**.
+
+A one-click "Sign in with Google" that skips all of this is on the roadmap. It needs a shared app verified by Google, which is in progress.
 
 ### Several Google accounts
 
@@ -204,7 +207,7 @@ Search Console only reports top rows and hides rare queries. `site_overview` tel
 
 ```bash
 npm install
-npm test          # 158 tests, no Google account needed
+npm test          # 163 tests, no Google account needed
 npm run build
 npm run smoke     # real stdio server, demo data, every tool
 npm run inspect   # MCP Inspector

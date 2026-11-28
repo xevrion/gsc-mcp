@@ -238,11 +238,15 @@ export function saveClient(c: ClientConfig) {
 }
 
 export const SETUP_STEPS = [
-  { title: "Create a Google Cloud project (any name)", url: "https://console.cloud.google.com/projectcreate" },
+  { title: "Create a Google Cloud project (any name, free, no billing needed)", url: "https://console.cloud.google.com/projectcreate" },
   { title: 'Turn on the "Google Search Console API"', url: "https://console.cloud.google.com/apis/library/searchconsole.googleapis.com" },
-  { title: "Set up the consent screen: app name + your email, Audience: External", url: "https://console.cloud.google.com/auth/branding" },
-  { title: 'Publish it: Audience > "Publish app" (otherwise Google logs you out every 7 days)', url: "https://console.cloud.google.com/auth/audience" },
-  { title: 'Create a client: type "Desktop app", then click "Download JSON"', url: "https://console.cloud.google.com/auth/clients/create" },
+  { title: "Click Get started: app name, your email, Audience External, agree, Create", url: "https://console.cloud.google.com/auth/overview/create" },
+  {
+    title: "Branding: home page https://github.com/xevrion/gsc-mcp, privacy policy https://github.com/xevrion/gsc-mcp/blob/main/PRIVACY.md, authorised domain github.com, Save",
+    url: "https://console.cloud.google.com/auth/branding",
+  },
+  { title: 'Audience: click "Publish app" (otherwise Google signs you out every 7 days)', url: "https://console.cloud.google.com/auth/audience" },
+  { title: 'Clients: create a "Desktop app" client, then click "Download JSON"', url: "https://console.cloud.google.com/auth/clients/create" },
 ];
 
 /** Walks a person through creating an OAuth client, then waits for the JSON to show up in Downloads. */
@@ -417,7 +421,7 @@ function escapeHtml(s: string): string {
 export async function login(opts: { clientFile?: string; write?: boolean; profile?: string; noBrowser?: boolean }): Promise<LoginResult> {
   const client = findClient(opts) ?? (await guidedClientSetup());
   const { authUrl, done } = await startLogin({ client, write: opts.write, profile: opts.profile, openBrowser: !opts.noBrowser });
-  log(`\nSign in with Google in the browser window that just opened. If nothing opened, visit:\n\n${authUrl}\n`);
+  log(opts.noBrowser ? `\nOpen this link to sign in with Google:\n\n${authUrl}\n` : `\nSign in with Google in the browser window that just opened. If nothing opened, visit:\n\n${authUrl}\n`);
   log('If Google says "Google hasn\'t verified this app", click Advanced, then "Go to ... (unsafe)". It is your own app.\n');
   return done;
 }

@@ -323,14 +323,19 @@ export function changePoint(series: { date: string; value: number }[]): { date: 
   return { date: series[best.idx].date, before, after };
 }
 
-/** Groups page rows into site sections by the first N path segments. */
-export function sectionOf(url: string, depth: number): string {
+/**
+ * Groups page rows into site sections by the first N path segments. Pass
+ * withHost for domain properties that span subdomains, so docs.example.com/
+ * and example.com/ stay apart.
+ */
+export function sectionOf(url: string, depth: number, withHost = false): string {
   try {
     const u = new URL(url);
+    const host = withHost ? u.hostname.replace(/^www\./, "") : "";
     const parts = u.pathname.split("/").filter(Boolean);
-    if (!parts.length) return "/";
+    if (!parts.length) return `${host}/ (home)`;
     const dirs = parts.length > depth || u.pathname.endsWith("/") ? parts.slice(0, depth) : parts.slice(0, Math.max(0, Math.min(depth, parts.length - 1)));
-    return dirs.length ? `/${dirs.join("/")}/` : "/ (root pages)";
+    return dirs.length ? `${host}/${dirs.join("/")}/` : `${host}/ (top-level pages)`;
   } catch {
     return url;
   }

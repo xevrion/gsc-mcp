@@ -243,8 +243,8 @@ describe("clusterQueries", () => {
 
 describe("sectionOf and rollup", () => {
   it.each([
-    ["https://x.com/", 1, "/"],
-    ["https://x.com/about", 1, "/ (root pages)"],
+    ["https://x.com/", 1, "/ (home)"],
+    ["https://x.com/about", 1, "/ (top-level pages)"],
     ["https://x.com/blog/post", 1, "/blog/"],
     ["https://x.com/blog/", 1, "/blog/"],
     ["https://x.com/blog/guides/post", 2, "/blog/guides/"],
@@ -252,6 +252,10 @@ describe("sectionOf and rollup", () => {
     ["not a url", 1, "not a url"],
   ])("%s at depth %i is %s", (url, depth, expected) => {
     expect(sectionOf(url, depth as number)).toBe(expected);
+  });
+  it("keeps subdomains apart on domain properties", () => {
+    expect(sectionOf("https://docs.x.com/examples/a", 1, true)).toBe("docs.x.com/examples/");
+    expect(sectionOf("https://www.x.com/", 1, true)).toBe("x.com/ (home)");
   });
   it("rolls up with impression-weighted position", () => {
     const [r] = rollup([row("a", 10, 100, 2), row("b", 10, 300, 6)], () => "/x/");

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { daysBetween, previousPeriod, resolveRange, yearAgo } from "../src/dates.js";
 import { delta, pct, signedPct, table } from "../src/format.js";
-import { parseFilter } from "../src/tools.js";
+import { defaultBrand, parseFilter } from "../src/tools.js";
 
 // 2026-03-10 18:00 UTC is 11:00 in Los Angeles; 2026-03-11 06:00 UTC is still 2026-03-10 there.
 const now = new Date("2026-03-10T18:00:00Z");
@@ -73,5 +73,18 @@ describe("format", () => {
     expect(delta(50, 100)).toBe("-50.0%");
     expect(signedPct(null)).toBe("new");
     expect(pct(Number.NaN)).toBe("-");
+  });
+});
+
+describe("defaultBrand", () => {
+  it.each([
+    ["sc-domain:breakscale.tech", ["breakscale", "break scale", "Break-Scale"], ["break the scale"]],
+    ["https://www.acme.co.uk/", ["acme", "acme login"], ["acne"]],
+    ["https://blog.acme.com/", ["acme"], []],
+    ["sc-domain:my-site.io", ["mysite", "my site", "my-site"], ["my other site"]],
+  ])("%s", (site, hits, misses) => {
+    const re = new RegExp(defaultBrand(site), "i");
+    for (const h of hits) expect(re.test(h), h).toBe(true);
+    for (const m of misses) expect(re.test(m), m).toBe(false);
   });
 });

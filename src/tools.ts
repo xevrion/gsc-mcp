@@ -102,6 +102,23 @@ function filtersOf(a: { filter?: string; filters?: unknown }): Filter[] {
   return [...((a.filters as Filter[] | undefined) ?? []), ...parseFilter(a.filter)];
 }
 
+function hostOf(url: string): string {
+  try {
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    return url;
+  }
+}
+
+/** The domain's main word ("acme" for sc-domain:acme.co.uk), the cheapest decent guess at a brand. */
+export function defaultBrand(siteUrl: string): string {
+  const host = siteUrl.replace(/^sc-domain:|^https?:\/\/(www\.)?/, "").split("/")[0];
+  const parts = host.split(".");
+  const name = parts.length > 2 && parts.at(-2)!.length <= 3 ? parts.at(-3)! : parts.at(-2) ?? parts[0];
+  // Allow a space or hyphen between any letters: people search "break scale" for breakscale.
+  return [...name.toLowerCase().replace(/[^a-z0-9]/g, "")].join("[ -]?");
+}
+
 function withBrand(f: Filter[] | undefined, brandRegex?: string): Filter[] {
   const out = [...(f ?? [])];
   if (brandRegex) out.push({ dimension: "query", operator: "excludingRegex", expression: `(?i)${brandRegex}` });
@@ -451,6 +468,14 @@ export function registerTools(server: McpServer, gsc: GscClient, opts: { writes:
       const windowStart = parse(daily.startDate).getTime();
       const overlapping = updates.filter((u) => parse(u.end ?? fmt(new Date())).getTime() >= windowStart);
       const near = cp ? overlapping.filter((u) => Math.abs(parse(u.begin).getTime() - parse(cp.date).getTime()) <= 14 * 86_400_000 || (parse(cp.date) >= parse(u.begin) && parse(cp.date) <= parse(u.end ?? fmt(new Date())))) : [];
+      if (before < 10 && now > before) {
+        return [
+          header(siteUrl, cur, `vs ${prev.startDate} to ${prev.endDate}`),
+          `Clicks ${int(now)} vs ${int(before)}: there is no drop to diagnose. The site had almost no search traffic in the previous period, so it is new or just started ranking.`,
+          cp ? `Traffic took off around **${cp.date}** (~${int(cp.before)} → ~${int(cp.after)} clicks a day).` : "",
+          "Use find_anomalies to see launch-day spikes, or site_overview for where the traffic comes from.",
+        ].filter(Boolean).join("\n");
+      }
       const losers = parts.filter((x) => x.clicksDelta < 0).sort((x, y) => x.clicksDelta - y.clicksDelta).slice(0, a.limit);
       const labels: Record<string, string> = { lost: "Pages/queries that vanished", ranking: "Ranking drops", ctr: "CTR drops at similar rank", demand: "Lower search demand", new: "New pages/queries" };
       return [
@@ -606,9 +631,13 @@ export function registerTools(server: McpServer, gsc: GscClient, opts: { writes:
     wrap(async (a) => {
       const siteUrl = await gsc.resolveSite(a.site);
       const r = resolveRange(a);
-      const { rows, truncated } = await gsc.queryAll(siteUrl, { ...r, dimensions: ["query", "page"], filters: withBrand(filtersOf(a), a.brand), maxRows: 50_000 });
+      // Brand searches show the homepage plus sitelinks, which is not competition, so leave them out by default.
+      const brandRegex = a.brand === "" ? undefined : (a.brand ?? defaultBrand(siteUrl));
+      const { rows, truncated } = await gsc.queryAll(siteUrl, { ...r, dimensions: ["query", "page"], filters: withBrand(filtersOf(a), brandRegex), maxRows: 50_000 });
       const groups = cannibalization(rows, a).slice(0, a.limit);
-      if (!groups.length) return `${header(siteUrl, r)}\n\nNo cannibalization at these thresholds.`;
+      const brandLabel = a.brand ? `/${a.brand}/i` : `"${brandRegex?.replace(/\[ -\]\?/g, "")}" (any spacing)`;
+      const brandNote = brandRegex ? `Branded queries matching ${brandLabel} are left out; pass brand: "" to include them.` : "";
+      if (!groups.length) return `${header(siteUrl, r)}\n\nNo cannibalization at these thresholds. ${brandNote}`;
       // Daily evidence for the worst few: if Google keeps swapping which page it
       // shows, the pages really are competing rather than serving two intents.
       const flips = new Map<string, number>();
@@ -620,7 +649,7 @@ export function registerTools(server: McpServer, gsc: GscClient, opts: { writes:
         flips.set(g.query, seq.filter((p, i) => i > 0 && p !== seq[i - 1]).length);
       });
       return [
-        header(siteUrl, r, `${groups.length} queries split across pages`),
+        header(siteUrl, r, `${groups.length} queries split across pages`) + (brandNote ? `\n${brandNote}` : ""),
         ...groups.map(
           (g) =>
             `**${g.query}** · ${int(g.impressions)} impr, ${int(g.clicks)} clicks, split ${g.conflict.toFixed(2)}${flips.has(g.query) ? `, Google switched the top page ${flips.get(g.query)} times` : ""}\n` +
@@ -649,7 +678,7 @@ export function registerTools(server: McpServer, gsc: GscClient, opts: { writes:
       const viaGoogle = async (r: DateRange) => gsc.query(siteUrl, { ...r, dimensions: ["brandedClassification"], maxRows: 5 }).catch(() => [] as Row[]);
       let source = "Google's branded query classification";
       let [c, p] = await Promise.all([viaGoogle(cur), viaGoogle(prev)]);
-      const regex = a.brand ?? siteUrl.replace(/^sc-domain:|^https?:\/\/(www\.)?/, "").split(/[./]/)[0];
+      const regex = a.brand ?? defaultBrand(siteUrl);
       if (a.brand || !c.length) {
         source = `queries matching /${regex}/i`;
         const split = async (r: DateRange) => {
@@ -686,7 +715,8 @@ export function registerTools(server: McpServer, gsc: GscClient, opts: { writes:
       const cur = resolveRange(a);
       const prev = previousPeriod(cur);
       const [c, p] = await Promise.all([cur, prev].map((r) => gsc.query(siteUrl, { ...r, dimensions: ["page"], maxRows: 50_000 })));
-      const key = (r: Row) => sectionOf(r.keys[0], a.depth);
+      const hosts = new Set(c.map((r) => hostOf(r.keys[0])));
+      const key = (r: Row) => sectionOf(r.keys[0], a.depth, hosts.size > 1);
       const rc = rollup(c, key);
       const rp = new Map(rollup(p, key).map((r) => [r.keys[0], r]));
       const total = rc.reduce((s, r) => s + r.clicks, 0);
@@ -766,7 +796,7 @@ export function registerTools(server: McpServer, gsc: GscClient, opts: { writes:
       const siteUrl = await gsc.resolveSite(a.site);
       const r = resolveRange(a);
       const { rows, truncated } = await gsc.queryAll(siteUrl, { ...r, dimensions: ["query"], filters: filtersOf(a), maxRows: 25_000 });
-      const brandRe = new RegExp(a.brand ?? siteUrl.replace(/^sc-domain:|^https?:\/\/(www\.)?/, "").split(/[./]/)[0], "i");
+      const brandRe = new RegExp(a.brand ?? defaultBrand(siteUrl), "i");
       const byIntent = new Map<string, Row[]>();
       for (const row of rows) {
         const k = classifyQuery(row.keys[0], brandRe);
@@ -845,7 +875,7 @@ export function registerTools(server: McpServer, gsc: GscClient, opts: { writes:
         "",
         table(["update", "dates", "clicks/day before", "after", "change", "pos before", "pos after"], impact.map((u) => [u.name, `${u.begin} to ${u.end ?? "ongoing"}`, int(u.before), int(u.after), signedPct(u.change), pos(u.posBefore), pos(u.posAfter)])),
         "",
-        "Seasonality also moves these numbers, so treat a change under about 10% as noise unless position moved too.",
+        "Seasonality, launches and promotions also move these numbers. Treat a change under about 10% as noise unless position moved too, and ignore updates from before the site had steady traffic.",
       ].join("\n");
     }),
   );
