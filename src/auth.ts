@@ -107,8 +107,9 @@ export async function resolveAuth(name = profileName()): Promise<ResolvedAuth> {
 
   // Only try Application Default Credentials when they plausibly exist. Otherwise
   // the library probes the cloud metadata server and stalls for seconds first.
-  const adcFile = join(process.platform === "win32" ? process.env.APPDATA ?? "" : join(homedir(), ".config"), "gcloud", "application_default_credentials.json");
-  const onCloud = !!(process.env.K_SERVICE || process.env.GOOGLE_CLOUD_PROJECT || process.env.GCE_METADATA_HOST || process.env.CLOUDSDK_CONFIG);
+  const gcloudDir = process.env.CLOUDSDK_CONFIG || join(process.platform === "win32" ? process.env.APPDATA ?? "" : join(homedir(), ".config"), "gcloud");
+  const adcFile = join(gcloudDir, "application_default_credentials.json");
+  const onCloud = !!(process.env.K_SERVICE || process.env.GOOGLE_CLOUD_PROJECT || process.env.GCE_METADATA_HOST);
   if (existsSync(adcFile) || onCloud) try {
     const auth = new GoogleAuth({ scopes });
     const client = await auth.getClient();
