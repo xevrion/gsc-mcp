@@ -32,7 +32,7 @@ jobs:
         env:
           GSC_SHARED_CLIENT_ID: ${{ secrets.GSC_SHARED_CLIENT_ID }}
           GSC_SHARED_CLIENT_SECRET: ${{ secrets.GSC_SHARED_CLIENT_SECRET }}
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v3
         with:
           files: gsc-mcp.mcpb
           generate_release_notes: true
