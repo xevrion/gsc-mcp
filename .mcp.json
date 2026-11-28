@@ -1,8 +1,0 @@
-{
-  "mcpServers": {
-    "search-console": {
-      "command": "npx",
-      "args": ["-y", "@xevrion/gsc-mcp"]
-    }
-  }
-}
