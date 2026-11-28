@@ -14,7 +14,7 @@ beforeEach(() => {
   vi.stubEnv("HOME", dir);
   vi.stubEnv("USERPROFILE", dir);
   vi.stubEnv("GSC_NO_BROWSER", "1");
-  for (const k of ["GSC_SERVICE_ACCOUNT", "GOOGLE_APPLICATION_CREDENTIALS", "GSC_OAUTH_CLIENT_ID", "GSC_OAUTH_CLIENT_SECRET", "GSC_OAUTH_REFRESH_TOKEN", "GSC_PROFILE", "GSC_ALLOW_WRITES"]) vi.stubEnv(k, "");
+  for (const k of ["GSC_BUNDLED_CLIENT_ID", "GSC_BUNDLED_CLIENT_SECRET", "GSC_NO_SHARED_CLIENT", "GSC_SERVICE_ACCOUNT", "GOOGLE_APPLICATION_CREDENTIALS", "GSC_OAUTH_CLIENT_ID", "GSC_OAUTH_CLIENT_SECRET", "GSC_OAUTH_REFRESH_TOKEN", "GSC_PROFILE", "GSC_ALLOW_WRITES"]) vi.stubEnv(k, "");
 });
 
 afterEach(() => vi.unstubAllEnvs());
@@ -58,6 +58,16 @@ describe("OAuth client discovery", () => {
     writeFileSync(join(dir, "Downloads", "unrelated.json"), "{}");
     expect(findDownloadedClient()?.client_id).toBe("new");
     expect(findDownloadedClient(Date.now() + 60_000)).toBeNull();
+  });
+
+  it("falls back to the shared gsc-mcp app when the build has one, unless turned off", () => {
+    expect(findClient()).toBeNull();
+    vi.stubEnv("GSC_BUNDLED_CLIENT_ID", "shared.apps.googleusercontent.com");
+    vi.stubEnv("GSC_BUNDLED_CLIENT_SECRET", "shared-secret");
+    expect(findClient()?.source).toBe("gsc-mcp app");
+    expect(findClient({ ownClient: true })).toBeNull();
+    vi.stubEnv("GSC_NO_SHARED_CLIENT", "1");
+    expect(findClient()).toBeNull();
   });
 
   it("prefers env over Downloads", () => {

@@ -3,6 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 npm run build
+node scripts/inject-client.mjs
 stage="$(mktemp -d)"
 cp -r dist package.json package-lock.json manifest.json README.md LICENSE "$stage/"
 (cd "$stage" && npm ci --omit=dev --ignore-scripts --silent)

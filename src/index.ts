@@ -17,6 +17,7 @@ Usage:
   gsc-mcp tools            List every tool
   gsc-mcp run <tool> ...   Run a tool from the terminal: gsc-mcp run find_opportunities --site example.com --limit 10
   gsc-mcp auth             Sign in with Google in your browser (one time)
+      --own-client         Use your own Google Cloud OAuth client (guided) instead of gsc-mcp's
       --client <file>      OAuth client JSON downloaded from Google Cloud
       --write              Also request permission to submit/remove sitemaps
       --profile <name>     Save under a named profile (for several Google accounts)
@@ -47,7 +48,7 @@ async function main() {
   if (cmd === "--version" || cmd === "-v") return console.log(VERSION);
 
   if (cmd === "auth" || cmd === "login") {
-    const res = await login({ clientFile: flag(args, "--client"), write: args.includes("--write"), profile: flag(args, "--profile"), noBrowser: args.includes("--no-browser") });
+    const res = await login({ clientFile: flag(args, "--client"), write: args.includes("--write"), profile: flag(args, "--profile"), noBrowser: args.includes("--no-browser"), ownClient: args.includes("--own-client") });
     console.log(`\nSigned in${res.email ? ` as ${res.email}` : ""}. Saved to ${res.path} (profile "${res.profile}").`);
     if (res.profile !== "default") process.env.GSC_PROFILE = res.profile;
     await printSites();
@@ -56,14 +57,14 @@ async function main() {
   }
 
   if (cmd === "setup") {
-    console.log(`\n  gsc-mcp ${VERSION} setup\n  Connects Google Search Console to your AI apps. Takes about 3 minutes.\n`);
+    console.log(`\n  gsc-mcp ${VERSION} setup\n  Connects Google Search Console to your AI apps. Takes about a minute.\n`);
     const hasLogin = await resolveAuth().then(() => true, () => false);
     if (hasLogin) {
       console.log("Step 1/2  Google: already connected.");
       await printSites();
     } else {
       console.log("Step 1/2  Connect your Google account");
-      const res = await login({ clientFile: flag(args, "--client"), write: args.includes("--write"), profile: flag(args, "--profile") });
+      const res = await login({ clientFile: flag(args, "--client"), write: args.includes("--write"), profile: flag(args, "--profile"), ownClient: args.includes("--own-client") });
       console.log(`\nConnected${res.email ? ` as ${res.email}` : ""}.`);
       await printSites();
     }

@@ -12,7 +12,7 @@ Ask your AI "why did my traffic drop?" and get an actual answer: the day it brok
 npx -y @xevrion/gsc-mcp setup
 ```
 
-That's the whole install. It signs you in with Google, finds the AI apps on your computer (Claude Code, Claude Desktop, Cursor, Windsurf, VS Code, Gemini CLI, Codex) and adds itself to each one.
+That's the whole install: sign in with Google, click Allow. It then finds the AI apps on your computer (Claude Code, Claude Desktop, Cursor, Windsurf, VS Code, Gemini CLI, Codex) and adds itself to each one.
 
 **Just want to look first?** `npx -y @xevrion/gsc-mcp demo` adds it with a realistic made-up site, no Google account needed. Every tool works on it.
 
@@ -58,7 +58,7 @@ A drop in CTR at the same ranking usually means a new AI Overview or a weaker ti
 
 Lots of Search Console MCP servers exist. Most of them pass Google's raw JSON to the model and stop there. This one does the analysis too, and it was built after going through the issue trackers of the popular ones to see what people kept running into.
 
-- **Setup a non-developer can finish.** One command does everything, including adding itself to your apps. It opens each Google page for you and picks up the downloaded key on its own. If something isn't connected, your AI can start the sign-in from the chat.
+- **No Google Cloud console.** Other servers make you create a Google Cloud project, an OAuth client and a JSON key first. Here you sign in with Google and click Allow. One command also adds it to your apps, and if something isn't connected, your AI can start the sign-in from the chat.
 - **Answers, not data dumps.** 21 tools, and most of them answer a question directly: drop diagnosis, quick wins, weak titles, cannibalization, content decay, indexing audits, update impact.
 - **Benchmarks from your own site.** "Expected CTR" comes from your own data, not an industry table. A site that normally gets 0.6× typical CTR won't have every page flagged, and a strong brand won't hide its weak pages.
 - **Cheap on tokens.** Output is compact tables with shared URL prefixes folded into the header, about 2.6× smaller than the raw JSON most servers return (8.6k vs 22k characters for the same 100 rows). All 21 tools together cost about 5k tokens of context, and `GSC_TOOLS` trims them further. Results always say when they were cut off.
@@ -105,7 +105,15 @@ It also ships five prompts your app can show as shortcuts: **SEO report**, **Why
 npx -y @xevrion/gsc-mcp setup
 ```
 
-Google requires each person to have a free "OAuth client", which is a key that lets an app ask for your permission. It lives in a Google Cloud project. That sounds heavy, but it's free and needs no billing or card, and your data still goes straight from Google to your computer. Setup opens each page for you:
+Your browser opens Google sign-in. Pick your account, click **Allow**, done. gsc-mcp only asks to *read* Search Console, and the data goes straight from Google to your computer. There's no gsc-mcp server in between.
+
+While Google is still verifying the gsc-mcp app, it shows a "Google hasn't verified this app" screen. Click **Advanced**, then **Go to gsc-mcp**. Until verification is done, the shared app is limited to 100 users in total. If you hit that limit, or would rather not use a shared app at all, use your own client (below).
+
+You can also skip the terminal entirely: install gsc-mcp in your AI app and ask it to connect your Search Console. It opens the same sign-in page.
+
+### Your own Google Cloud client (optional)
+
+For companies, heavy use, or people who'd rather not rely on a shared app: `npx -y @xevrion/gsc-mcp auth --own-client` walks you through creating your own free OAuth client. It takes about 5 minutes, needs no billing, and setup opens each page for you:
 
 1. [Create a project](https://console.cloud.google.com/projectcreate) (any name)
 2. [Turn on the Search Console API](https://console.cloud.google.com/apis/library/searchconsole.googleapis.com)
@@ -114,9 +122,7 @@ Google requires each person to have a free "OAuth client", which is a key that l
 5. [Audience](https://console.cloud.google.com/auth/audience): click **Publish app**. If you skip this, Google signs you out every 7 days.
 6. [Create a client](https://console.cloud.google.com/auth/clients/create): type **Desktop app**, then **Download JSON**
 
-Setup notices the file in your Downloads folder and opens Google sign-in. (On macOS your terminal may ask for permission to read Downloads. If you say no, setup lets you paste the file path instead.) Google may warn that the app is unverified. That's expected, because it's your own app: click **Advanced**, then **Go to ... (unsafe)**.
-
-A one-click "Sign in with Google" that skips all of this is on the roadmap. It needs a shared app verified by Google, which is in progress.
+Setup notices the file in your Downloads folder (or paste its path) and opens Google sign-in. Set `GSC_NO_SHARED_CLIENT=1` to make sure the shared app is never used.
 
 ### Several Google accounts
 

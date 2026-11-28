@@ -2,22 +2,35 @@
   "manifest_version": "0.2",
   "name": "gsc-mcp",
   "display_name": "Google Search Console",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Ask your AI about your Google Search Console data: traffic, drops, quick wins, indexing.",
   "long_description": "Free and open source. Search analytics plus ready-made SEO analysis: traffic drop diagnosis matched against Google updates, striking-distance keywords, weak titles, cannibalization, content decay, indexing audits from your sitemaps, Core Web Vitals. Read-only by default. After installing, ask Claude to connect your Search Console and it will open Google sign-in.",
-  "author": { "name": "xevrion", "url": "https://github.com/xevrion" },
-  "repository": { "type": "git", "url": "https://github.com/xevrion/gsc-mcp" },
+  "author": {
+    "name": "xevrion",
+    "url": "https://github.com/xevrion"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/xevrion/gsc-mcp"
+  },
   "homepage": "https://github.com/xevrion/gsc-mcp",
   "documentation": "https://github.com/xevrion/gsc-mcp#readme",
   "support": "https://github.com/xevrion/gsc-mcp/issues",
-  "keywords": ["seo", "google search console", "search console", "analytics"],
+  "keywords": [
+    "seo",
+    "google search console",
+    "search console",
+    "analytics"
+  ],
   "license": "MIT",
   "server": {
     "type": "node",
     "entry_point": "dist/index.js",
     "mcp_config": {
       "command": "node",
-      "args": ["${__dirname}/dist/index.js"],
+      "args": [
+        "${__dirname}/dist/index.js"
+      ],
       "env": {
         "GSC_SERVICE_ACCOUNT": "${user_config.service_account}",
         "GSC_DEFAULT_SITE": "${user_config.default_site}",
@@ -42,9 +55,18 @@
     "service_account": {
       "type": "file",
       "title": "Service account key (optional)",
-      "description": "Only for advanced setups. Leave empty and Claude will walk you through Google sign-in.",
+      "description": "Only for advanced setups. Leave empty and Claude will open Google sign-in for you.",
       "required": false
     }
   },
-  "compatibility": { "platforms": ["darwin", "win32", "linux"], "runtimes": { "node": ">=20.0.0" } }
+  "compatibility": {
+    "platforms": [
+      "darwin",
+      "win32",
+      "linux"
+    ],
+    "runtimes": {
+      "node": ">=20.0.0"
+    }
+  }
 }

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.1
+
+- Sign in with Google directly: gsc-mcp now ships its own OAuth app, so setup no longer needs a Google Cloud project. Use `auth --own-client` or `GSC_NO_SHARED_CLIENT=1` to bring your own.
+- Cannibalization leaves out branded queries by default (sitelinks are not competition); brand detection tolerates spacing ("break scale").
+- Section reports keep subdomains apart on domain properties.
+- Traffic drop diagnosis recognizes newly launched sites instead of reporting a drop.
+- Fixed a slow credential probe when `CLOUDSDK_CONFIG` is set.
+
 ## 0.1.0
 
 First release.

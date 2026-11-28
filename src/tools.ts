@@ -203,7 +203,7 @@ export function registerTools(server: McpServer, gsc: GscClient, opts: { writes:
         authUrl,
         "",
         `After they approve, Search Console is connected (profile "${wanted}"). Wait for the user to confirm, then retry the original request.`,
-        `If Google warns the app is unverified, click Advanced, then "Go to ... (unsafe)". It is their own OAuth app.`,
+        `If Google warns the app is unverified, click Advanced, then "Go to gsc-mcp (unsafe)". gsc-mcp only asks to read Search Console, and the data goes straight to this computer.`,
       ].join("\n");
     }),
   );

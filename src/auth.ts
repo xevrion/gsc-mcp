@@ -181,12 +181,23 @@ export interface ClientConfig {
   source: string;
 }
 
-// Optional shared OAuth client baked in at build time, so users can skip
-// creating their own Google Cloud project. Empty means "bring your own".
-export const BUNDLED_CLIENT: ClientConfig | null =
-  process.env.GSC_BUNDLED_CLIENT_ID && process.env.GSC_BUNDLED_CLIENT_SECRET
-    ? { client_id: process.env.GSC_BUNDLED_CLIENT_ID, client_secret: process.env.GSC_BUNDLED_CLIENT_SECRET, source: "bundled" }
-    : null;
+// The project's own Google OAuth app, so people can just sign in instead of
+// creating a Google Cloud project. The values are injected into the published
+// build by the release workflow (scripts/inject-client.mjs) and are not kept in
+// git. Google documents that installed-app client secrets cannot be kept
+// confidential; what protects users is that only they can approve access on
+// Google's consent screen, and data flows straight from Google to their machine.
+// Builds without them, and GSC_NO_SHARED_CLIENT=1, fall back to your own client.
+const SHARED_CLIENT_ID: string = "__GSC_SHARED_CLIENT_ID__";
+const SHARED_CLIENT_SECRET: string = "__GSC_SHARED_CLIENT_SECRET__";
+
+export function bundledClient(): ClientConfig | null {
+  if (/^(1|true|yes)$/i.test(process.env.GSC_NO_SHARED_CLIENT ?? "")) return null;
+  const client_id = process.env.GSC_BUNDLED_CLIENT_ID || SHARED_CLIENT_ID;
+  const client_secret = process.env.GSC_BUNDLED_CLIENT_SECRET || SHARED_CLIENT_SECRET;
+  if (client_id.startsWith("__") || client_secret.startsWith("__")) return null;
+  return { client_id, client_secret, source: "gsc-mcp app" };
+}
 
 export function readClientFile(path: string): ClientConfig {
   const data = JSON.parse(readFileSync(path, "utf8"));
@@ -219,7 +230,7 @@ export function findDownloadedClient(since = 0): ClientConfig | null {
 
 const savedClientPath = () => join(configDir(), "client_secret.json");
 
-export function findClient(opts: { clientFile?: string; profile?: string } = {}): ClientConfig | null {
+export function findClient(opts: { clientFile?: string; profile?: string; ownClient?: boolean } = {}): ClientConfig | null {
   if (opts.clientFile) return readClientFile(opts.clientFile);
   if (process.env.GSC_OAUTH_CLIENT_ID && process.env.GSC_OAUTH_CLIENT_SECRET)
     return { client_id: process.env.GSC_OAUTH_CLIENT_ID, client_secret: process.env.GSC_OAUTH_CLIENT_SECRET, source: "environment" };
@@ -230,7 +241,7 @@ export function findClient(opts: { clientFile?: string; profile?: string } = {})
       return readClientFile(savedClientPath());
     } catch {}
   }
-  return findDownloadedClient() ?? BUNDLED_CLIENT;
+  return findDownloadedClient() ?? (opts.ownClient ? null : bundledClient());
 }
 
 export function saveClient(c: ClientConfig) {
@@ -419,11 +430,15 @@ function escapeHtml(s: string): string {
   return s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 }
 
-export async function login(opts: { clientFile?: string; write?: boolean; profile?: string; noBrowser?: boolean }): Promise<LoginResult> {
+export async function login(opts: { clientFile?: string; write?: boolean; profile?: string; noBrowser?: boolean; ownClient?: boolean }): Promise<LoginResult> {
   const client = findClient(opts) ?? (await guidedClientSetup());
   const { authUrl, done } = await startLogin({ client, write: opts.write, profile: opts.profile, openBrowser: !opts.noBrowser });
   log(opts.noBrowser ? `\nOpen this link to sign in with Google:\n\n${authUrl}\n` : `\nSign in with Google in the browser window that just opened. If nothing opened, visit:\n\n${authUrl}\n`);
-  log('If Google says "Google hasn\'t verified this app", click Advanced, then "Go to ... (unsafe)". It is your own app.\n');
+  log(
+    client.source === "gsc-mcp app"
+      ? 'If Google says "Google hasn\'t verified this app", click Advanced, then "Go to gsc-mcp (unsafe)". Verification is in progress; gsc-mcp only asks to read Search Console and your data goes straight to this computer.\n'
+      : 'If Google says "Google hasn\'t verified this app", click Advanced, then "Go to ... (unsafe)". It is your own app.\n',
+  );
   return done;
 }
 
