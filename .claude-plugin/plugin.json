@@ -1,0 +1,10 @@
+{
+  "name": "search-console",
+  "description": "Google Search Console for Claude Code: traffic, drops, quick wins, indexing, Core Web Vitals.",
+  "version": "0.1.0",
+  "author": { "name": "xevrion", "url": "https://github.com/xevrion" },
+  "homepage": "https://github.com/xevrion/gsc-mcp",
+  "repository": "https://github.com/xevrion/gsc-mcp",
+  "license": "MIT",
+  "keywords": ["seo", "search-console", "mcp"]
+}

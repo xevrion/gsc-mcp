@@ -1,0 +1,21 @@
+name: Bug report
+description: Something gives a wrong answer, an error, or does not install
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you asked or ran, what you expected, and what you got. Paste the tool output if you can (hide your site name if you like).
+    validations:
+      required: true
+  - type: textarea
+    id: status
+    attributes:
+      label: Output of `npx -y @xevrion/gsc-mcp status`
+      render: text
+  - type: input
+    id: client
+    attributes:
+      label: AI app
+      placeholder: Claude Desktop, Claude Code, Cursor, ...

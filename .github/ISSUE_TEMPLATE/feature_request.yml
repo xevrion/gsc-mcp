@@ -1,0 +1,11 @@
+name: Feature request
+description: A question you wish you could ask your AI about your search data
+labels: [enhancement]
+body:
+  - type: textarea
+    id: question
+    attributes:
+      label: What do you want to find out?
+      description: Describe it as the question you would ask, e.g. "which pages lost rankings after the core update?"
+    validations:
+      required: true

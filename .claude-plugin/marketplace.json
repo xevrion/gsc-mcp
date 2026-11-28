@@ -1,0 +1,11 @@
+{
+  "name": "gsc-mcp",
+  "owner": { "name": "xevrion" },
+  "plugins": [
+    {
+      "name": "search-console",
+      "source": "./",
+      "description": "Google Search Console for Claude Code: traffic, drops, quick wins, indexing, Core Web Vitals."
+    }
+  ]
+}

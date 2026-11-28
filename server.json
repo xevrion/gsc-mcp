@@ -1,0 +1,21 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-09-29/server.schema.json",
+  "name": "io.github.xevrion/gsc-mcp",
+  "title": "Google Search Console",
+  "description": "Google Search Console for AI: analytics, drop diagnosis, quick wins, indexing audits. Free, read-only by default.",
+  "repository": { "url": "https://github.com/xevrion/gsc-mcp", "source": "github" },
+  "version": "0.1.0",
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "@xevrion/gsc-mcp",
+      "version": "0.1.0",
+      "transport": { "type": "stdio" },
+      "environmentVariables": [
+        { "name": "GSC_SERVICE_ACCOUNT", "description": "Optional service account key path or JSON", "isRequired": false, "isSecret": true },
+        { "name": "GSC_DEFAULT_SITE", "description": "Optional default property", "isRequired": false },
+        { "name": "GSC_DEMO", "description": "Set to 1 for synthetic demo data", "isRequired": false }
+      ]
+    }
+  ]
+}

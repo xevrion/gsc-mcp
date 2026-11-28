@@ -1,0 +1,8 @@
+node_modules/
+dist/
+*.log
+.env
+client_secret*.json
+credentials.json
+*.mcpb
+*.tgz
