@@ -130,15 +130,25 @@ describe("credential resolution", () => {
 });
 
 describe("browser sign-in", () => {
-  it("builds a PKCE loopback URL and rejects a forged callback", async () => {
+  /** Follows the short local link to the Google URL it forwards to. */
+  async function googleUrlFor(shortLink: string): Promise<URL> {
+    const res = await fetch(shortLink, { redirect: "manual" });
+    expect(res.status).toBe(302);
+    return new URL(res.headers.get("location")!);
+  }
+
+  it("hands out a short local link that forwards to a PKCE loopback sign-in, and rejects a forged callback", async () => {
     const { authUrl, done } = await startLogin({ client: { client_id: "cid", client_secret: "cs", source: "test" }, openBrowser: false });
-    const u = new URL(authUrl);
+    // Nothing a shell or a chat message could mangle: no & or % in the link people get.
+    expect(authUrl).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/$/);
+    const u = await googleUrlFor(authUrl);
     expect(u.hostname).toBe("accounts.google.com");
     expect(u.searchParams.get("code_challenge_method")).toBe("S256");
     expect(u.searchParams.get("access_type")).toBe("offline");
     expect(u.searchParams.get("scope")).toContain("webmasters.readonly");
     const redirect = new URL(u.searchParams.get("redirect_uri")!);
     expect(redirect.hostname).toBe("127.0.0.1");
+    expect(redirect.port).toBe(new URL(authUrl).port);
     // Single-flight: a second caller joins the same sign-in instead of opening another server.
     expect((await startLogin({ client: { client_id: "cid", client_secret: "cs", source: "test" }, openBrowser: false })).authUrl).toBe(authUrl);
     const res = await fetch(`${redirect.origin}/callback?code=abc&state=wrong`);
@@ -148,11 +158,11 @@ describe("browser sign-in", () => {
 
   it("asks for write and indexing scopes only with --write", async () => {
     const { authUrl, done } = await startLogin({ client: { client_id: "cid", client_secret: "cs", source: "test" }, openBrowser: false, write: true });
-    const scope = new URL(authUrl).searchParams.get("scope")!;
+    const u = await googleUrlFor(authUrl);
+    const scope = u.searchParams.get("scope")!;
     expect(scope).toContain("auth/webmasters ");
     expect(scope).toContain("auth/indexing");
-    const redirect = new URL(new URL(authUrl).searchParams.get("redirect_uri")!);
-    await fetch(`${redirect.origin}/callback?error=access_denied&state=x`);
+    await fetch(`${new URL(u.searchParams.get("redirect_uri")!).origin}/callback?error=access_denied&state=x`);
     await expect(done).rejects.toThrow(/access_denied/);
   });
 });

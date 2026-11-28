@@ -1,7 +1,7 @@
 {
   "name": "search-console",
   "description": "Google Search Console for Claude Code: traffic, drops, quick wins, indexing, Core Web Vitals.",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "author": {
     "name": "xevrion",
     "url": "https://github.com/xevrion"

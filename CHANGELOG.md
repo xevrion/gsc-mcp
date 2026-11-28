@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.2
+
+- Fix Google sign-in failing with `redirect_uri_mismatch` for some users. The browser and the AI assistant now get a short local link (`http://127.0.0.1:<port>/`) that forwards to Google, so the long sign-in URL can no longer be mangled by Windows `cmd` or by being retyped in a chat. On Windows the browser is opened with `rundll32` instead of `cmd start`.
+
 ## 0.1.1
 
 - Sign in with Google directly: gsc-mcp now ships its own OAuth app, so setup no longer needs a Google Cloud project. Use `auth --own-client` or `GSC_NO_SHARED_CLIENT=1` to bring your own.

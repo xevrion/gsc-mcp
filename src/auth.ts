@@ -312,8 +312,10 @@ export async function guidedClientSetup(): Promise<ClientConfig> {
 
 export function openBrowser(url: string) {
   if (process.env.GSC_NO_BROWSER) return;
-  const cmd = process.platform === "darwin" ? "open" : process.platform === "win32" ? "cmd" : "xdg-open";
-  const args = process.platform === "win32" ? ["/c", "start", "", url.replace(/&/g, "^&")] : [url];
+  // rundll32 hands the URL to the default browser without cmd.exe parsing it,
+  // which would otherwise treat & and % in the URL as shell syntax.
+  const cmd = process.platform === "darwin" ? "open" : process.platform === "win32" ? "rundll32" : "xdg-open";
+  const args = process.platform === "win32" ? ["url.dll,FileProtocolHandler", url] : [url];
   try {
     spawn(cmd, args, { stdio: "ignore", detached: true }).on("error", () => {}).unref();
   } catch {}
@@ -350,6 +352,7 @@ export async function startLogin(opts: { client: ClientConfig; write?: boolean; 
     let oauth: OAuth2Client;
     let verifier = "";
     let redirectUri = "";
+    let googleUrl = "";
     const timeout = setTimeout(() => {
       server.close();
       reject(new Error("Timed out waiting for Google sign-in (10 minutes)"));
@@ -357,6 +360,13 @@ export async function startLogin(opts: { client: ClientConfig; write?: boolean; 
     timeout.unref();
     const server = createServer(async (req, res) => {
       const url = new URL(req.url ?? "/", redirectUri);
+      // The short link people (and AI assistants) are given. It forwards to
+      // Google, so the long OAuth URL never passes through a shell or a chat
+      // message where an & or % could get mangled.
+      if (url.pathname === "/" && googleUrl) {
+        res.writeHead(302, { location: googleUrl, "cache-control": "no-store" }).end();
+        return;
+      }
       if (url.pathname !== "/callback") {
         res.writeHead(404).end();
         return;
@@ -413,7 +423,8 @@ export async function startLogin(opts: { client: ClientConfig; write?: boolean; 
         code_challenge: pkce.codeChallenge,
         code_challenge_method: "S256" as never,
       });
-      resolveUrl(authUrl);
+      googleUrl = authUrl;
+      resolveUrl(`http://127.0.0.1:${(server.address() as AddressInfo).port}/`);
     });
   }).finally(() => {
     activeLogin = undefined;
