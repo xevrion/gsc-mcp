@@ -58,10 +58,10 @@ const EVERY_CALL: [string, Record<string, unknown>][] = [
 ];
 
 describe("MCP server (demo data)", () => {
-  it("lists 21 read-only tools with annotations and 5 prompts", async () => {
+  it("lists 22 read-only tools with annotations and 5 prompts", async () => {
     const c = await connect();
     const { tools } = await c.listTools();
-    expect(tools).toHaveLength(21);
+    expect(tools).toHaveLength(22);
     for (const t of tools) {
       expect(t.description!.length).toBeGreaterThan(40);
       expect(t.annotations?.readOnlyHint).toBe(t.name !== "connect_account");
@@ -85,7 +85,7 @@ describe("MCP server (demo data)", () => {
     expect(text(await c.callTool({ name: "find_low_ctr", arguments: { dimension: "query" } }))).toContain("aeropress recipe");
     expect(text(await c.callTool({ name: "find_cannibalization", arguments: {} }))).toContain("best burr grinder");
     expect(text(await c.callTool({ name: "find_content_decay", arguments: {} }))).toContain("/blog/french-press-ratio");
-    expect(text(await c.callTool({ name: "inspect_url", arguments: { urls: ["https://brewguide.coffee/reviews/fellow-ode-review"] } }))).toContain("Google chose");
+    expect(text(await c.callTool({ name: "inspect_url", arguments: { urls: ["https://brewguide.coffee/reviews/fellow-ode-review"] } }))).toContain("Google picked another canonical");
     expect(text(await c.callTool({ name: "find_anomalies", arguments: {} }))).toMatch(/unusual day/);
     expect(text(await c.callTool({ name: "audit_indexing", arguments: {} }))).toContain("turkish-coffee-guide");
   });
@@ -144,7 +144,7 @@ describe("MCP server (demo data)", () => {
     vi.stubEnv("GSC_TOOLS", "core,find_opportunities");
     const c = await connect();
     const names = (await c.listTools()).tools.map((t) => t.name).sort();
-    expect(names).toEqual(["connect_account", "find_opportunities", "list_sites", "page_report", "search_analytics", "site_overview"]);
+    expect(names).toEqual(["connect_account", "find_opportunities", "list_sites", "page_report", "query_report", "search_analytics", "site_overview"]);
     expect(toolFilter("")("anything")).toBe(true);
   });
 
@@ -152,7 +152,7 @@ describe("MCP server (demo data)", () => {
     const c = await connect();
     const { tools } = await c.listTools();
     const size = JSON.stringify(tools).length;
-    // ~4 characters per token: all 21 tools stay under about 5.5k tokens.
+    // ~4 characters per token: all 22 tools stay under about 5.5k tokens.
     expect(size).toBeLessThan(22_000);
   });
 
@@ -175,7 +175,7 @@ describe("HTTP transport", () => {
       expect(denied.status).toBe(401);
       const client = new Client({ name: "http-test", version: "0" });
       await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/mcp`), { requestInit: { headers: { authorization: "Bearer s3cret" } } }));
-      expect((await client.listTools()).tools.length).toBe(21);
+      expect((await client.listTools()).tools.length).toBe(22);
       const r = await client.callTool({ name: "list_sites", arguments: {} });
       expect(text(r)).toContain("brewguide.coffee");
       await client.close();

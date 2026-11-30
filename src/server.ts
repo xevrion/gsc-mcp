@@ -22,7 +22,7 @@ export function createServer(client?: GscClient): McpServer {
     {
       instructions:
         "Google Search Console data for the user's own sites. Start with site_overview for 'how is my site doing', diagnose_traffic_drop for drops, and the find_* tools for recommendations. " +
-        "If a tool says Search Console is not connected, call connect_account. Only report numbers the tools return, and say which date range they cover. Position is an impression-weighted average. Finalized data lags about 3 days." +
+        "If a tool says Search Console is not connected, call connect_account. Only report numbers the tools return, and say which date range they cover. Position is an impression-weighted average. Date presets end on the newest day Google has finalized." +
         (demo ? " DEMO MODE: all data is synthetic, for the fictional site sc-domain:brewguide.coffee." : ""),
     },
   );

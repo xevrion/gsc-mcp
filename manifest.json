@@ -2,7 +2,7 @@
   "manifest_version": "0.2",
   "name": "gsc-mcp",
   "display_name": "Google Search Console",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Ask your AI about your Google Search Console data: traffic, drops, quick wins, indexing.",
   "long_description": "Free and open source. Search analytics plus ready-made SEO analysis: traffic drop diagnosis matched against Google updates, striking-distance keywords, weak titles, cannibalization, content decay, indexing audits from your sitemaps, Core Web Vitals. Read-only by default. After installing, ask Claude to connect your Search Console and it will open Google sign-in.",
   "author": {

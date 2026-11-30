@@ -509,3 +509,42 @@ export function updateImpact(days: Row[], updates: { name: string; begin: string
   }
   return out;
 }
+
+// ---------------------------------------------------------------- brand typos
+
+/** Edit distance counting a swap of two neighbouring letters as one edit (optimal string alignment). */
+export function editDistance(a: string, b: string): number {
+  const d: number[][] = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
+  for (let j = 1; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++) {
+    for (let j = 1; j <= b.length; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + cost);
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
+    }
+  }
+  return d[a.length][b.length];
+}
+
+/**
+ * Finds misspellings of a brand name in real queries ("hachzip", "hashzip" for
+ * hatchzip). Words and two-word joins within one edit (two for names of seven
+ * or more letters) count. Names under five letters are skipped: too many real
+ * words sit that close to them.
+ */
+export function brandTypos(queries: string[], brand: string): string[] {
+  const name = brand.toLowerCase().replace(/[^a-z0-9]/g, "");
+  if (name.length < 5) return [];
+  const limit = name.length >= 7 ? 2 : 1;
+  const found = new Set<string>();
+  for (const q of queries) {
+    const words = q.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+    const candidates = [...words, ...words.slice(1).map((w, i) => words[i] + w)];
+    for (const c of candidates) {
+      if (c === name || c.includes(name) || Math.abs(c.length - name.length) > limit) continue;
+      if (c[0] !== name[0] && c.at(-1) !== name.at(-1)) continue;
+      if (editDistance(c, name) <= limit) found.add(c);
+    }
+  }
+  return [...found].sort();
+}

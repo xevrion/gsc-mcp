@@ -1,6 +1,6 @@
 {
   "name": "@xevrion/gsc-mcp",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Free, open source MCP server for Google Search Console. Search analytics, SEO opportunity finders, URL inspection and sitemaps for Claude, Cursor and any MCP client.",
   "keywords": [
     "mcp",

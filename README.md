@@ -59,14 +59,14 @@ A drop in CTR at the same ranking usually means a new AI Overview or a weaker ti
 Lots of Search Console MCP servers exist. Most of them pass Google's raw JSON to the model and stop there. This one does the analysis too, and it was built after going through the issue trackers of the popular ones to see what people kept running into.
 
 - **No Google Cloud console.** Other servers make you create a Google Cloud project, an OAuth client and a JSON key first. Here you sign in with Google and click Allow. One command also adds it to your apps, and if something isn't connected, your AI can start the sign-in from the chat.
-- **Answers, not data dumps.** 21 tools, and most of them answer a question directly: drop diagnosis, quick wins, weak titles, cannibalization, content decay, indexing audits, update impact.
+- **Answers, not data dumps.** 22 tools, and most of them answer a question directly: drop diagnosis, quick wins, weak titles, cannibalization, content decay, indexing audits, update impact.
 - **Benchmarks from your own site.** "Expected CTR" comes from your own data, not an industry table. A site that normally gets 0.6× typical CTR won't have every page flagged, and a strong brand won't hide its weak pages.
-- **Cheap on tokens.** Output is compact tables with shared URL prefixes folded into the header, about 2.6× smaller than the raw JSON most servers return (8.6k vs 22k characters for the same 100 rows). All 21 tools together cost about 5k tokens of context, and `GSC_TOOLS` trims them further. Results always say when they were cut off.
+- **Cheap on tokens.** Output is compact tables with shared URL prefixes folded into the header, about 2.6× smaller than the raw JSON most servers return (8.6k vs 22k characters for the same 100 rows). All 22 tools together cost about 5.4k tokens of context, and `GSC_TOOLS` trims them further. Results always say when they were cut off.
 - **Fast.** Starts in about 0.4 s. Requests run in parallel, and repeated queries come from a 10-minute cache, so a full SEO report mostly reuses data it already fetched.
 - **Right about your property.** `example.com`, `https://www.example.com/blog/post` and `sc-domain:example.com` all resolve to the right property, every time. It never picks `myexample.com`, and it asks when it can't tell.
 - **The 2026 API.** Hourly data, Google's branded query classification, `webMultimodal` (Lens and Circle to Search), and multi-value country and device filters.
 - **Safe by default.** It's read-only unless you opt in. There's no telemetry, it never talks to a server of ours, and tokens are stored with 0600 permissions.
-- **Tested.** 163 tests, plus runs against real Search Console accounts. They cover pagination boundaries (exactly 25,000 rows), timezone edges, retries, multi-account routing and installer edge cases. CI runs on Linux, macOS and Windows.
+- **Tested.** 181 tests, plus runs against real Search Console accounts. They cover pagination boundaries (exactly 25,000 rows), timezone edges, retries, multi-account routing and installer edge cases. CI runs on Linux, macOS and Windows.
 
 ## Tools
 
@@ -84,14 +84,21 @@ Lots of Search Console MCP servers exist. Most of them pass Google's raw JSON to
 | `analyze_queries` | Search intent breakdown, long AI-style questions, and topic clusters |
 | `brand_split` | Branded vs non-branded traffic |
 | `section_report` | Performance by folder (/blog/, /products/, ...) |
-| `page_report` | Everything about one URL: queries, trend, devices, index status |
+| `page_report` | Everything about one URL: queries, trend, devices, index status; `since` shows what changed after a date |
+| `query_report` | One search query over time: weekly position and clicks, which of your pages rank, devices, countries |
 | `all_sites_overview` | Every property side by side |
 | `search_analytics` | Raw data with any dimensions and filters, auto-paginated past 25k rows; table, JSON or CSV |
-| `audit_indexing` | Sitemap URLs with zero impressions, inspected to show why |
-| `inspect_url` | Index status for up to 100 URLs: coverage, canonical, robots, rich result issues |
+| `audit_indexing` | Sitemap URLs checked against the index, riskiest first (never shown, then recently stopped showing), with why and a link to request indexing |
+| `inspect_url` | Index status for up to 100 URLs in plain English: coverage, canonical, robots, noindex, fetch errors, rich result issues |
 | `page_speed` | Core Web Vitals from real users plus Lighthouse, with the biggest fixes |
 | `list_sitemaps`, `list_sites` | What's submitted and what you can access |
 | `connect_account` | Sign in from inside the chat |
+
+**Requesting indexing.** Google doesn't let any tool click "Request indexing" through the API; it's only available in the Search Console website. (The separate Indexing API is officially only for job postings and livestreams.) So `inspect_url` and `audit_indexing` give you the exact Search Console link for each page that isn't indexed, and you click the button there.
+
+**Page lists are cleaned up.** Google reports jump links (`/#pricing`) as separate pages. That double counts impressions and makes one page look like it's competing with itself, so page results fold them into a single note. Pass `keepJumpLinks` to `search_analytics` if you want them. `http://`, `www.` and `?tracking` copies of real pages are flagged, since each one is a redirect or canonical tag away from being fixed.
+
+**Dates end on the newest final day.** Presets like `last28d` end on the last day Google has finalized for your site, which gsc-mcp asks Google for instead of guessing. Newer partial data changes for a few days, so it's left out unless you ask for fresh data.
 
 Turn on `GSC_ALLOW_WRITES=1` for `submit_sitemap`, `delete_sitemap`, `add_site`, `delete_site` and `request_indexing`.
 
@@ -213,7 +220,7 @@ Search Console only reports top rows and hides rare queries. `site_overview` tel
 
 ```bash
 npm install
-npm test          # 163 tests, no Google account needed
+npm test          # 181 tests, no Google account needed
 npm run build
 npm run smoke     # real stdio server, demo data, every tool
 npm run inspect   # MCP Inspector

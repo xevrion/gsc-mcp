@@ -1,4 +1,4 @@
-import type { DateRange } from "./dates.js";
+import { resolveRange, type DateRange } from "./dates.js";
 
 export type Dimension = "query" | "page" | "country" | "device" | "date" | "hour" | "searchAppearance" | "brandedClassification";
 export type SearchType = "web" | "image" | "video" | "news" | "discover" | "googleNews" | "webMultimodal";
@@ -18,12 +18,50 @@ export interface QueryOptions extends DateRange {
   /** Match any of several countries or devices. */
   filterLists?: { dimension: "country" | "device"; values: string[] }[];
   maxRows?: number;
+  /** Keep page#fragment jump-link rows instead of folding them out. */
+  keepJumpLinks?: boolean;
 }
 
 export interface QueryResult {
   rows: Row[];
   /** True when Google had more rows than maxRows allowed us to fetch. */
   truncated: boolean;
+  /** Jump-link URLs (page#section) folded out of page results, if any. */
+  jumpLinks?: JumpLinks;
+}
+
+export interface JumpLinks {
+  urls: number;
+  clicks: number;
+  impressions: number;
+  examples: string[];
+}
+
+/**
+ * Google lists jump links (example.com/#pricing) as separate pages. They are
+ * the same document, and counting them again double-counts impressions and
+ * fakes cannibalization, so page results leave them out and report them once.
+ */
+export function splitJumpLinks(rows: Row[], pageIndex: number): { rows: Row[]; jumpLinks?: JumpLinks } {
+  const kept: Row[] = [];
+  const jump: JumpLinks = { urls: 0, clicks: 0, impressions: 0, examples: [] };
+  const seen = new Set<string>();
+  for (const r of rows) {
+    const page = r.keys[pageIndex];
+    const hash = page?.indexOf("#") ?? -1;
+    if (hash < 0) {
+      kept.push(r);
+      continue;
+    }
+    jump.clicks += r.clicks;
+    jump.impressions += r.impressions;
+    if (!seen.has(page)) {
+      seen.add(page);
+      jump.urls++;
+      if (jump.examples.length < 5) jump.examples.push(page.slice(hash));
+    }
+  }
+  return { rows: kept, jumpLinks: jump.urls ? jump : undefined };
 }
 
 export interface Row {
@@ -149,6 +187,7 @@ export class GscClient {
 
   clearCache() {
     this.cache.clear();
+    this.freshCache.clear();
     this.sitesCache = undefined;
   }
 
@@ -257,18 +296,35 @@ export class GscClient {
         truncated = (probe.rows ?? []).length > 0;
       }
     }
+    const pageIndex = dims.indexOf("page");
+    if (pageIndex >= 0 && !opts.keepJumpLinks) return { ...splitJumpLinks(rows, pageIndex), truncated };
     return { rows, truncated };
   }
 
-  /** The most recent day with any data, including not-yet-final data, so answers can say how fresh they are. */
-  async freshness(siteUrl: string): Promise<{ latest?: string; latestFinal?: string }> {
+  private freshCache = new Map<string, { at: number; value: Promise<{ latest?: string; latestFinal?: string }> }>();
+
+  /** The newest day with any data, and the newest finalized day, cached for an hour. */
+  freshness(siteUrl: string): Promise<{ latest?: string; latestFinal?: string }> {
+    const hit = this.freshCache.get(siteUrl);
+    if (hit && Date.now() - hit.at < 3_600_000) return hit.value;
     const end = new Date().toISOString().slice(0, 10);
     const start = new Date(Date.now() - 10 * 86_400_000).toISOString().slice(0, 10);
-    const [all, fin] = await Promise.all(
+    const value = Promise.all(
       (["all", "final"] as const).map((dataState) => this.query(siteUrl, { startDate: start, endDate: end, dimensions: ["date"], dataState, maxRows: 20 })),
-    );
-    const last = (rows: Row[]) => rows.map((r) => r.keys[0]).sort().pop();
-    return { latest: last(all), latestFinal: last(fin) };
+    ).then(([all, fin]) => {
+      const last = (rows: Row[]) => rows.map((r) => r.keys[0]).sort().pop();
+      return { latest: last(all), latestFinal: last(fin) };
+    });
+    value.catch(() => this.freshCache.delete(siteUrl));
+    this.freshCache.set(siteUrl, { at: Date.now(), value });
+    return value;
+  }
+
+  /** Resolves a preset or custom range so presets end on the newest finalized day this site actually has. */
+  async range(siteUrl: string, opts: { range?: string; startDate?: string; endDate?: string; fresh?: boolean }): Promise<DateRange> {
+    const custom = opts.startDate || opts.endDate || opts.range?.includes("..");
+    const latestFinal = custom || opts.fresh ? undefined : (await this.freshness(siteUrl).catch(() => ({}) as { latestFinal?: string })).latestFinal;
+    return resolveRange(opts, new Date(), latestFinal);
   }
 
   async totals(siteUrl: string, opts: Omit<QueryOptions, "dimensions" | "maxRows">): Promise<Row> {

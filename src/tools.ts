@@ -1,9 +1,10 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { GscClient, type Dimension, type Filter, type Row } from "./gsc.js";
-import { resolveRange, previousPeriod, yearAgo, parse, fmt, type DateRange } from "./dates.js";
+import { GscClient, type Dimension, type Filter, type Row, type InspectionResult } from "./gsc.js";
+import { resolveRange, previousPeriod, yearAgo, parse, fmt, daysBetween, type DateRange } from "./dates.js";
 import {
   anomalies,
+  brandTypos,
   classifyQuery,
   clusterQueries,
   isConversational,
@@ -41,7 +42,7 @@ function list<T extends z.ZodTypeAny>(item: T) {
   }, z.array(item));
 }
 
-const site = z.string().optional().describe('e.g. "example.com" or any URL on it. Optional if there is one property.');
+const site = z.string().optional().describe('"example.com" or any URL on it; optional with one property');
 const range = z.string().optional().describe('last7d, last28d (default), last3m, last6m, last12m, last16m, or "2026-01-01..2026-01-31"');
 const type = z.enum(TYPES).optional().describe("Default web");
 const filterSpec = z.string().optional().describe('e.g. "page contains /blog/; country equals usa". Ops: equals, notEquals, contains, notContains, includingRegex, excludingRegex');
@@ -102,6 +103,21 @@ function filtersOf(a: { filter?: string; filters?: unknown }): Filter[] {
   return [...((a.filters as Filter[] | undefined) ?? []), ...parseFilter(a.filter)];
 }
 
+/** Monday of the week a YYYY-MM-DD date falls in. */
+function weekStart(date: string): string {
+  const d = parse(date);
+  d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7));
+  return fmt(d);
+}
+
+/** From a date to the newest final day, compared later with the same number of days before it. */
+async function sinceRange(gsc: GscClient, siteUrl: string, since: string): Promise<DateRange> {
+  parse(since);
+  const { endDate } = await gsc.range(siteUrl, { range: "last7d" });
+  if (since > endDate) throw new Error(`No finalized data after ${since} yet; the newest final day is ${endDate}.`);
+  return { startDate: since, endDate };
+}
+
 function hostOf(url: string): string {
   try {
     return new URL(url).hostname.replace(/^www\./, "");
@@ -119,6 +135,25 @@ export function defaultBrand(siteUrl: string): string {
   return [...name.toLowerCase().replace(/[^a-z0-9]/g, "")].join("[ -]?");
 }
 
+export function jumpLinkNote(j?: { urls: number; clicks: number; impressions: number; examples: string[] }): string {
+  if (!j) return "";
+  return `_${j.urls} jump-link URL${j.urls === 1 ? "" : "s"} (${j.examples.join(", ")}${j.urls > j.examples.length ? ", ..." : ""}) left out: Google lists links to sections of a page separately, but they are the same page. ${int(j.clicks)} clicks, ${int(j.impressions)} impressions between them._`;
+}
+
+/** Flags http:// copies of https pages and URLs that only differ by a query string: fixable duplicates. */
+export function duplicateUrlNote(rows: Row[]): string {
+  const pages = new Set(rows.map((r) => r.keys[0]));
+  const http = rows.filter((r) => r.keys[0].startsWith("http://") && pages.has("https://" + r.keys[0].slice(7))).map((r) => r.keys[0]);
+  const params = rows.filter((r) => r.keys[0].includes("?") && pages.has(r.keys[0].split("?")[0])).map((r) => r.keys[0]);
+  const swapWww = (u: string) => (u.includes("://www.") ? u.replace("://www.", "://") : u.replace("://", "://www."));
+  const www = rows.filter((r) => /^https?:\/\/www\./.test(r.keys[0]) && pages.has(swapWww(r.keys[0]))).map((r) => r.keys[0]);
+  const parts: string[] = [];
+  if (http.length) parts.push(`${http.length} http:// cop${http.length === 1 ? "y" : "ies"} of https pages (${http.slice(0, 3).join(", ")}): redirect http to https so Google keeps one version`);
+  if (www.length) parts.push(`${www.length} www copy${www.length === 1 ? "" : " pages"} (${www.slice(0, 3).join(", ")}): redirect www and non-www to one host`);
+  if (params.length) parts.push(`${params.length} URL${params.length === 1 ? "" : "s"} with tracking or query parameters (${params.slice(0, 3).join(", ")}): add a canonical tag pointing at the clean URL`);
+  return parts.length ? `_Duplicate URLs in search: ${parts.join("; ")}._` : "";
+}
+
 function withBrand(f: Filter[] | undefined, brandRegex?: string): Filter[] {
   const out = [...(f ?? [])];
   if (brandRegex) out.push({ dimension: "query", operator: "excludingRegex", expression: `(?i)${brandRegex}` });
@@ -132,7 +167,7 @@ function truncNote(truncated: boolean, shown: number) {
 const READ = { readOnlyHint: true, openWorldHint: true } as const;
 
 export const FAMILIES: Record<string, string[]> = {
-  core: ["connect_account", "list_sites", "site_overview", "search_analytics", "page_report"],
+  core: ["connect_account", "list_sites", "site_overview", "search_analytics", "page_report", "query_report"],
   insights: ["all_sites_overview", "compare_periods", "diagnose_traffic_drop", "update_impact", "find_anomalies", "find_content_decay", "find_opportunities", "find_low_ctr", "find_cannibalization", "analyze_queries", "brand_split", "section_report"],
   indexing: ["inspect_url", "audit_indexing", "list_sitemaps", "page_speed"],
   write: ["submit_sitemap", "delete_sitemap", "add_site", "delete_site", "request_indexing"],
@@ -241,7 +276,7 @@ export function registerTools(server: McpServer, gsc: GscClient, opts: { writes:
     },
     wrap(async (a) => {
       const siteUrl = await gsc.resolveSite(a.site);
-      const cur = resolveRange(a);
+      const cur = await gsc.range(siteUrl, a);
       const prev = previousPeriod(cur);
       const yoy = yearAgo(cur);
       const base = { type: a.type };
@@ -251,7 +286,7 @@ export function registerTools(server: McpServer, gsc: GscClient, opts: { writes:
         gsc.totals(siteUrl, { ...yoy, ...base }).catch(() => null),
         gsc.queryAll(siteUrl, { ...cur, ...base, dimensions: ["query"], maxRows: 25_000 }),
         gsc.query(siteUrl, { ...prev, ...base, dimensions: ["query"], maxRows: 5_000 }),
-        gsc.query(siteUrl, { ...cur, ...base, dimensions: ["page"], maxRows: 10 }),
+        gsc.queryAll(siteUrl, { ...cur, ...base, dimensions: ["page"], maxRows: 5_000 }),
         gsc.query(siteUrl, { ...prev, ...base, dimensions: ["page"], maxRows: 5_000 }),
         gsc.query(siteUrl, { ...cur, ...base, dimensions: ["device"] }),
         gsc.query(siteUrl, { ...cur, ...base, dimensions: ["country"], maxRows: 5 }),
@@ -278,14 +313,18 @@ export function registerTools(server: McpServer, gsc: GscClient, opts: { writes:
           ],
         ),
         "",
-        fresh.latest ? `Data is final through ${fresh.latestFinal ?? "?"}; partial data exists up to ${fresh.latest}.` : "",
+        fresh.latest
+          ? `Data is final through ${fresh.latestFinal ?? "?"}${fresh.latest !== fresh.latestFinal ? `; partial data reaches ${fresh.latest} but is left out because it still changes (ask for fresh data to include it)` : ""}.`
+          : "",
         `${int(q.rows.length)}${q.truncated ? "+" : ""} queries with impressions; ${int(top3)} in the top 3, ${int(top10)} on page one. ${pct(hidden, 0)} of clicks come from anonymized queries Google does not list.`,
         "",
         "**Top queries**",
         table(["query", "clicks", "Δ clicks", "impr", "CTR", "pos"], q.rows.slice(0, 10).map((r) => [r.keys[0], int(r.clicks), delta(r.clicks, qpm.get(r.keys[0])?.clicks ?? 0), int(r.impressions), pct(r.ctr), pos(r.position)])),
         "",
         "**Top pages**",
-        table(["page", "clicks", "Δ clicks", "impr", "CTR", "pos"], p.map((r) => [r.keys[0], int(r.clicks), delta(r.clicks, ppm.get(r.keys[0])?.clicks ?? 0), int(r.impressions), pct(r.ctr), pos(r.position)])),
+        table(["page", "clicks", "Δ clicks", "impr", "CTR", "pos"], p.rows.slice(0, 10).map((r) => [r.keys[0], int(r.clicks), delta(r.clicks, ppm.get(r.keys[0])?.clicks ?? 0), int(r.impressions), pct(r.ctr), pos(r.position)])),
+        jumpLinkNote(p.jumpLinks),
+        duplicateUrlNote(p.rows),
         "",
         "**Devices**",
         table(["device", "clicks", "share", "CTR", "pos"], d.map((r) => [r.keys[0], int(r.clicks), pct(t.clicks ? r.clicks / t.clicks : 0), pct(r.ctr), pos(r.position)])),
@@ -349,19 +388,21 @@ export function registerTools(server: McpServer, gsc: GscClient, opts: { writes:
         orderBy: z.enum(["clicks", "impressions", "ctr", "position"]).optional().describe("Sort descending by this metric (position sorts best first). Default clicks; date and hour sort by time."),
         maxRows: z.number().int().min(1).max(100_000).optional().describe("Default 100. Keep it small unless you need everything; 1,000 rows is about 30k tokens."),
         format: z.enum(["table", "json", "csv"]).optional().describe("table (default, compact), json or csv"),
+        keepJumpLinks: z.boolean().optional().describe("Keep page#section URLs as rows"),
       },
       annotations: READ,
     },
     wrap(async (a) => {
       const siteUrl = await gsc.resolveSite(a.site);
       const dims = (a.dimensions ?? []) as Dimension[];
-      const r = dims.includes("hour") && !a.range ? resolveRange({ range: "last7d", fresh: true }) : resolveRange(a);
+      const r = dims.includes("hour") && !a.range ? resolveRange({ range: "last7d", fresh: true }) : await gsc.range(siteUrl, a);
       const filterLists = [
         ...(a.countries?.length ? [{ dimension: "country" as const, values: a.countries.map((c) => c.toLowerCase()) }] : []),
         ...(a.devices?.length ? [{ dimension: "device" as const, values: a.devices }] : []),
       ];
-      const { rows, truncated } = await gsc.queryAll(siteUrl, {
+      const { rows, truncated, jumpLinks } = await gsc.queryAll(siteUrl, {
         ...r,
+        keepJumpLinks: a.keepJumpLinks,
         dimensions: dims,
         filters: filtersOf(a),
         filterLists,
@@ -383,7 +424,7 @@ export function registerTools(server: McpServer, gsc: GscClient, opts: { writes:
         header(siteUrl, r, `${int(rows.length)} rows${dims.length ? ` by ${dims.join(", ")}` : ""}`),
         "",
         table([...cols, "clicks", "impr", "CTR", "pos"], rows.map((x) => [...(dims.length ? x.keys : ["all"]), int(x.clicks), int(x.impressions), pct(x.ctr, 2), pos(x.position)])),
-        truncNote(truncated, rows.length),
+        truncNote(truncated, rows.length) + (jumpLinks ? `\n${jumpLinkNote(jumpLinks)}` : ""),
       ].join("\n");
     }),
   );
@@ -408,7 +449,7 @@ export function registerTools(server: McpServer, gsc: GscClient, opts: { writes:
     },
     wrap(async (a) => {
       const siteUrl = await gsc.resolveSite(a.site);
-      const cur = resolveRange(a);
+      const cur = await gsc.range(siteUrl, a);
       const prev = a.against === "yearAgo" ? yearAgo(cur) : previousPeriod(cur);
       const q = (r: DateRange) => gsc.query(siteUrl, { ...r, dimensions: [a.dimension], filters: filtersOf(a), type: a.type, maxRows: 25_000 });
       const [c, p] = await Promise.all([q(cur), q(prev)]);
@@ -449,7 +490,7 @@ export function registerTools(server: McpServer, gsc: GscClient, opts: { writes:
     },
     wrap(async (a) => {
       const siteUrl = await gsc.resolveSite(a.site);
-      const cur = resolveRange(a);
+      const cur = await gsc.range(siteUrl, a);
       const prev = previousPeriod(cur);
       const daily = { startDate: prev.startDate, endDate: cur.endDate };
       const [c, p, days, updates] = await Promise.all([
@@ -520,7 +561,7 @@ export function registerTools(server: McpServer, gsc: GscClient, opts: { writes:
     },
     wrap(async (a) => {
       const siteUrl = await gsc.resolveSite(a.site);
-      const last = resolveRange({ range: "last28d" });
+      const last = (await gsc.range(siteUrl, { range: "last28d" }));
       const ranges: DateRange[] = [last];
       while (ranges.length < a.periods) ranges.unshift(previousPeriod(ranges[0]));
       const periods = await Promise.all(ranges.map((r) => gsc.query(siteUrl, { ...r, dimensions: ["page"], filters: filtersOf(a), maxRows: 25_000 })));
@@ -563,7 +604,7 @@ export function registerTools(server: McpServer, gsc: GscClient, opts: { writes:
     },
     wrap(async (a) => {
       const siteUrl = await gsc.resolveSite(a.site);
-      const r = resolveRange(a);
+      const r = await gsc.range(siteUrl, a);
       const f = withBrand(filtersOf(a), a.brand);
       const [rows, curve, fit] = await rowsAndCurve(gsc, siteUrl, r, a.dimension, f);
       const all = strikingDistance(rows, curve, a);
@@ -598,7 +639,7 @@ export function registerTools(server: McpServer, gsc: GscClient, opts: { writes:
     },
     wrap(async (a) => {
       const siteUrl = await gsc.resolveSite(a.site);
-      const r = resolveRange(a);
+      const r = await gsc.range(siteUrl, a);
       const f = withBrand(filtersOf(a), a.brand);
       const [rows, curve, fit] = await rowsAndCurve(gsc, siteUrl, r, a.dimension, f);
       const found = lowCtr(rows, curve, a).slice(0, a.limit);
@@ -630,7 +671,7 @@ export function registerTools(server: McpServer, gsc: GscClient, opts: { writes:
     },
     wrap(async (a) => {
       const siteUrl = await gsc.resolveSite(a.site);
-      const r = resolveRange(a);
+      const r = await gsc.range(siteUrl, a);
       // Brand searches show the homepage plus sitelinks, which is not competition, so leave them out by default.
       const brandRegex = a.brand === "" ? undefined : (a.brand ?? defaultBrand(siteUrl));
       const { rows, truncated } = await gsc.queryAll(siteUrl, { ...r, dimensions: ["query", "page"], filters: withBrand(filtersOf(a), brandRegex), maxRows: 50_000 });
@@ -673,14 +714,21 @@ export function registerTools(server: McpServer, gsc: GscClient, opts: { writes:
     },
     wrap(async (a) => {
       const siteUrl = await gsc.resolveSite(a.site);
-      const cur = resolveRange(a);
+      const cur = await gsc.range(siteUrl, a);
       const prev = previousPeriod(cur);
       const viaGoogle = async (r: DateRange) => gsc.query(siteUrl, { ...r, dimensions: ["brandedClassification"], maxRows: 5 }).catch(() => [] as Row[]);
       let source = "Google's branded query classification";
       let [c, p] = await Promise.all([viaGoogle(cur), viaGoogle(prev)]);
-      const regex = a.brand ?? defaultBrand(siteUrl);
+      let regex = a.brand ?? defaultBrand(siteUrl);
+      let typos: string[] = [];
       if (a.brand || !c.length) {
-        source = `queries matching /${regex}/i`;
+        if (!a.brand) {
+          // Count real misspellings of the brand as branded too ("hachzip", "hashzip").
+          const queries = await gsc.query(siteUrl, { ...cur, dimensions: ["query"], maxRows: 5_000 });
+          typos = brandTypos(queries.map((r) => r.keys[0]), defaultBrand(siteUrl).replace(/\[ -\]\?/g, ""));
+          if (typos.length) regex = `${regex}|${typos.join("|")}`;
+        }
+        source = a.brand ? `queries matching /${regex}/i` : `the domain name in any spacing${typos.length ? ` plus ${typos.length} misspelling${typos.length === 1 ? "" : "s"} found in your queries` : ""}`;
         const split = async (r: DateRange) => {
           const [b, n] = await Promise.all([
             gsc.totals(siteUrl, { ...r, filters: [{ dimension: "query", operator: "includingRegex", expression: `(?i)${regex}` }] }),
@@ -697,6 +745,7 @@ export function registerTools(server: McpServer, gsc: GscClient, opts: { writes:
         "",
         table(["segment", "clicks", "share", "Δ clicks", "impr", "CTR", "pos"], c.map((r) => [r.keys[0] === "BRANDED" ? "branded" : "non-branded", int(r.clicks), pct(total ? r.clicks / total : 0), delta(r.clicks, pm.get(r.keys[0])?.clicks ?? 0), int(r.impressions), pct(r.ctr), pos(r.position)])),
         "",
+        typos.length ? `Counted as branded: ${typos.join(", ")}. Pass brand to set your own pattern.` : "",
         "Anonymized queries are only counted when Google's classification is used, so regex totals can be lower than site totals.",
       ].join("\n");
     }),
@@ -712,7 +761,7 @@ export function registerTools(server: McpServer, gsc: GscClient, opts: { writes:
     },
     wrap(async (a) => {
       const siteUrl = await gsc.resolveSite(a.site);
-      const cur = resolveRange(a);
+      const cur = await gsc.range(siteUrl, a);
       const prev = previousPeriod(cur);
       const [c, p] = await Promise.all([cur, prev].map((r) => gsc.query(siteUrl, { ...r, dimensions: ["page"], maxRows: 50_000 })));
       const hosts = new Set(c.map((r) => hostOf(r.keys[0])));
@@ -733,13 +782,19 @@ export function registerTools(server: McpServer, gsc: GscClient, opts: { writes:
     "page_report",
     {
       title: "Deep dive on one page",
-      description: "Everything about a single URL: clicks and position against the previous period, the queries it ranks for (with changes), devices, countries, and its index status.",
-      inputSchema: { url: z.string().url().describe("The page URL"), site, range, inspect: z.boolean().default(true).describe("Also run a URL inspection") },
+      description: "Everything about a single URL: clicks and position against the previous period, the queries it ranks for (with changes), devices, countries, and its index status. Pass since to see what changed after a date.",
+      inputSchema: {
+        url: z.string().url().describe("The page URL"),
+        site,
+        range,
+        since: z.string().optional().describe("YYYY-MM-DD: compare from this date on with the same number of days before"),
+        inspect: z.boolean().default(true).describe("Also run a URL inspection"),
+      },
       annotations: READ,
     },
     wrap(async (a) => {
       const siteUrl = await gsc.resolveSite(a.site ?? a.url);
-      const cur = resolveRange(a);
+      const cur = a.since ? await sinceRange(gsc, siteUrl, a.since) : await gsc.range(siteUrl, a);
       const prev = previousPeriod(cur);
       const f: Filter[] = [{ dimension: "page", operator: "equals", expression: a.url }];
       const [t, tp, q, qp, d, c, insp] = await Promise.all([
@@ -752,9 +807,9 @@ export function registerTools(server: McpServer, gsc: GscClient, opts: { writes:
         a.inspect ? gsc.inspect(siteUrl, a.url).catch((e) => ({ error: (e as Error).message })) : Promise.resolve(null),
       ]);
       const qpm = new Map(qp.map((r) => [r.keys[0], r]));
-      const i = insp && "inspectionResult" in insp ? insp.inspectionResult.indexStatusResult ?? {} : null;
+      const i = insp && "inspectionResult" in insp ? describeInspection(a.url, insp.inspectionResult) : null;
       return [
-        `**${a.url}** · ${cur.startDate} to ${cur.endDate}`,
+        `**${a.url}** · ${cur.startDate} to ${cur.endDate} vs ${prev.startDate} to ${prev.endDate}${a.since ? ` (since ${a.since})` : ""}`,
         "",
         table(
           ["metric", "current", "previous", "change"],
@@ -766,7 +821,7 @@ export function registerTools(server: McpServer, gsc: GscClient, opts: { writes:
           ],
         ),
         i
-          ? `\nIndex: **${i.verdict ?? "?"}**, ${i.coverageState ?? ""}; last crawl ${i.lastCrawlTime?.slice(0, 10) ?? "never"}${i.googleCanonical && i.userCanonical && i.googleCanonical !== i.userCanonical ? `; Google picked a different canonical: ${i.googleCanonical}` : ""}`
+          ? `\nIndex: **${i.status}**${i.reason ? `, ${i.reason}` : ""}; last crawl ${i.crawled}${i.problems !== "none" ? `; problems: ${i.problems}` : ""}${!i.indexed && i.link ? `\nRequest indexing in Search Console (not possible through the API): ${i.link}` : ""}`
           : insp && "error" in insp
             ? `\nIndex check failed: ${insp.error}`
             : "",
@@ -784,6 +839,69 @@ export function registerTools(server: McpServer, gsc: GscClient, opts: { writes:
   );
 
   reg(
+    "query_report",
+    {
+      title: "Deep dive on one search query",
+      description: "One search query over time: position and clicks by week or day, which of your pages rank for it, devices and countries. Use it to track a keyword.",
+      inputSchema: {
+        query: z.string().describe("The search query, e.g. best coffee grinder"),
+        site,
+        range: z.string().optional().describe("Default last3m; same values as other tools"),
+        match: z.enum(["exact", "contains"]).default("exact"),
+      },
+      annotations: READ,
+    },
+    wrap(async (a) => {
+      const siteUrl = await gsc.resolveSite(a.site);
+      const cur = await gsc.range(siteUrl, { range: a.range ?? "last3m" });
+      const prev = previousPeriod(cur);
+      const f: Filter[] = [{ dimension: "query", operator: a.match === "contains" ? "contains" : "equals", expression: a.query }];
+      const [t, tp, days, pages, devices, countries] = await Promise.all([
+        gsc.totals(siteUrl, { ...cur, filters: f }),
+        gsc.totals(siteUrl, { ...prev, filters: f }),
+        gsc.query(siteUrl, { ...cur, dimensions: ["date"], filters: f, maxRows: 1000 }),
+        gsc.query(siteUrl, { ...cur, dimensions: ["page"], filters: f, maxRows: 20 }),
+        gsc.query(siteUrl, { ...cur, dimensions: ["device"], filters: f }),
+        gsc.query(siteUrl, { ...cur, dimensions: ["country"], filters: f, maxRows: 5 }),
+      ]);
+      if (!t.impressions) return `**"${a.query}"** · ${cur.startDate} to ${cur.endDate}\n\nNo impressions for this query on ${siteUrl}. Try match: "contains", or check the spelling with search_analytics.`;
+      days.sort((x, y) => x.keys[0].localeCompare(y.keys[0]));
+      const weekly = daysBetween(cur) > 35;
+      const buckets = weekly ? rollup(days, (r) => weekStart(r.keys[0])).sort((x, y) => x.keys[0].localeCompare(y.keys[0])) : days;
+      const impr = pages.reduce((x, r) => x + r.impressions, 0);
+      return [
+        `**"${a.query}"**${a.match === "contains" ? " (and queries containing it)" : ""} · ${siteUrl} · ${cur.startDate} to ${cur.endDate} vs ${prev.startDate} to ${prev.endDate}`,
+        "",
+        table(
+          ["metric", "current", "previous", "change"],
+          [
+            ["clicks", int(t.clicks), int(tp.clicks), delta(t.clicks, tp.clicks)],
+            ["impressions", int(t.impressions), int(tp.impressions), delta(t.impressions, tp.impressions)],
+            ["CTR", pct(t.ctr, 2), pct(tp.ctr, 2), delta(t.ctr, tp.ctr)],
+            ["avg position", pos(t.position), pos(tp.position), tp.position && t.position ? (tp.position - t.position >= 0 ? "better by " : "worse by ") + Math.abs(tp.position - t.position).toFixed(1) : "-"],
+          ],
+        ),
+        "",
+        `**Position over time (${weekly ? "weekly, weeks start Monday" : "daily"})**`,
+        table(
+          [weekly ? "week of" : "date", "pos", "clicks", "impr", "CTR"],
+          buckets.map((r) => [weekly && Number(r.keys[1]) < 7 ? `${r.keys[0]} (${r.keys[1]} days)` : r.keys[0], pos(r.position), int(r.clicks), int(r.impressions), pct(r.ctr)]),
+        ),
+        "",
+        "**Your pages for it**",
+        table(["page", "share of impr", "clicks", "impr", "pos"], pages.map((r) => [r.keys[0], pct(impr ? r.impressions / impr : 0, 0), int(r.clicks), int(r.impressions), pos(r.position)])),
+        pages.length > 1 ? "More than one page ranks for this; find_cannibalization checks whether they compete." : "",
+        "",
+        "**Devices**",
+        table(["device", "clicks", "impr", "CTR", "pos"], devices.map((r) => [r.keys[0], int(r.clicks), int(r.impressions), pct(r.ctr), pos(r.position)])),
+        "",
+        "**Top countries**",
+        table(["country", "clicks", "impr", "CTR", "pos"], countries.map((r) => [r.keys[0], int(r.clicks), int(r.impressions), pct(r.ctr), pos(r.position)])),
+      ].join("\n");
+    }),
+  );
+
+  reg(
     "analyze_queries",
     {
       title: "Analyze search intent and topics",
@@ -794,7 +912,7 @@ export function registerTools(server: McpServer, gsc: GscClient, opts: { writes:
     },
     wrap(async (a) => {
       const siteUrl = await gsc.resolveSite(a.site);
-      const r = resolveRange(a);
+      const r = await gsc.range(siteUrl, a);
       const { rows, truncated } = await gsc.queryAll(siteUrl, { ...r, dimensions: ["query"], filters: filtersOf(a), maxRows: 25_000 });
       const brandRe = new RegExp(a.brand ?? defaultBrand(siteUrl), "i");
       const byIntent = new Map<string, Row[]>();
@@ -840,7 +958,7 @@ export function registerTools(server: McpServer, gsc: GscClient, opts: { writes:
     },
     wrap(async (a) => {
       const siteUrl = await gsc.resolveSite(a.site);
-      const end = resolveRange({ range: "last7d" }).endDate;
+      const end = (await gsc.range(siteUrl, { range: "last7d" })).endDate;
       const start = fmt(new Date(parse(end).getTime() - (a.days + 27) * 86_400_000));
       const days = await gsc.query(siteUrl, { startDate: start, endDate: end, dimensions: ["date"], filters: filtersOf(a), maxRows: 1000 });
       days.sort((x, y) => x.keys[0].localeCompare(y.keys[0]));
@@ -866,7 +984,7 @@ export function registerTools(server: McpServer, gsc: GscClient, opts: { writes:
     },
     wrap(async (a) => {
       const siteUrl = await gsc.resolveSite(a.site);
-      const r = resolveRange({ range: "last16m" });
+      const r = (await gsc.range(siteUrl, { range: "last16m" }));
       const [days, updates] = await Promise.all([gsc.query(siteUrl, { ...r, dimensions: ["date"], filters: filtersOf(a), maxRows: 1000 }), googleUpdates(gsc.fetchImpl)]);
       const impact = updateImpact(days, updates);
       if (!impact.length) return `**${siteUrl}**\n\nNot enough data around any confirmed update to measure impact.`;
@@ -928,7 +1046,7 @@ export function registerTools(server: McpServer, gsc: GscClient, opts: { writes:
     {
       title: "Check if URLs are indexed",
       description:
-        "Google's index status for up to 100 URLs: indexed or not and why, last crawl, Google-chosen vs declared canonical, robots, rich results. Google allows about 2,000 inspections per property per day.",
+        "Index status for up to 100 URLs: indexed or not and why, last crawl, canonical, robots, noindex, fetch errors, rich result issues, and the Search Console link to request indexing (the API cannot).",
       inputSchema: {
         site,
         urls: list(z.string().url()).describe("Full URLs on the property, up to 100"),
@@ -940,7 +1058,8 @@ export function registerTools(server: McpServer, gsc: GscClient, opts: { writes:
       if (!a.urls.length || a.urls.length > 100) throw new Error("Pass between 1 and 100 URLs");
       const siteUrl = await gsc.resolveSite(a.site ?? a.urls[0]);
       const results = await inspectMany(gsc, siteUrl, a.urls, extra, a.languageCode);
-      return `**${siteUrl}** · ${results.length} URLs inspected, ${results.filter((x) => x.verdict !== "PASS").length} not passing\n\n${inspectionTable(results)}`;
+      const bad = results.filter((x) => !x.indexed).length;
+      return `**${siteUrl}** · ${results.length} URLs inspected, ${bad} not indexed\n\n${inspectionTable(results)}${requestIndexingLinks(results)}`;
     }),
   );
 
@@ -949,11 +1068,12 @@ export function registerTools(server: McpServer, gsc: GscClient, opts: { writes:
     {
       title: "Audit indexing from sitemaps",
       description:
-        "Finds pages that are in your sitemap but get no search impressions, then inspects them to show why Google is not showing them (not indexed, canonical points elsewhere, crawled but not indexed, ...).",
+        "Checks sitemap pages against Google's index, riskiest first: no impressions, then impressions that recently stopped (often dropped from the index), then the least seen. Says why each is not indexed and links to request indexing.",
       inputSchema: {
         site,
         sitemapUrl: z.string().url().optional().describe("Sitemap to audit. Defaults to every sitemap submitted in Search Console."),
-        inspect: z.number().int().min(0).max(100).default(20).describe("How many zero-impression URLs to inspect (each uses daily inspection quota)"),
+        inspect: z.number().int().min(0).max(300).default(25).describe("URLs to inspect (daily quota is about 2,000)"),
+        all: z.boolean().optional().describe("Inspect every sitemap URL, up to 300"),
       },
       annotations: READ,
     },
@@ -970,19 +1090,38 @@ export function registerTools(server: McpServer, gsc: GscClient, opts: { writes:
           errors.push((e as Error).message);
         }
       }
-      const r = resolveRange({ range: "last3m" });
-      const pages = await gsc.query(siteUrl, { ...r, dimensions: ["page"], maxRows: 50_000 });
-      const seen = new Set(pages.map((p) => p.keys[0]));
-      const invisible = [...urls].filter((u) => !seen.has(u));
-      const toInspect = invisible.slice(0, a.inspect);
-      const results = toInspect.length ? await inspectMany(gsc, siteUrl, toInspect, extra) : [];
+      const long = await gsc.range(siteUrl, { range: "last3m" });
+      const recent = await gsc.range(siteUrl, { range: "last28d" });
+      const [p3, p1] = await Promise.all([long, recent].map((r) => gsc.query(siteUrl, { ...r, dimensions: ["page"], maxRows: 50_000 })));
+      const imp3 = new Map(p3.map((r) => [r.keys[0], r.impressions]));
+      const imp1 = new Map(p1.map((r) => [r.keys[0], r.impressions]));
+      const list = [...urls].map((u) => ({ url: u, recent: imp1.get(u) ?? 0, older: imp3.get(u) ?? 0 }));
+      const zero = list.filter((x) => x.older === 0);
+      const stopped = list.filter((x) => x.older > 0 && x.recent === 0).sort((x, y) => y.older - x.older);
+      const rest = list.filter((x) => x.recent > 0).sort((x, y) => x.recent - y.recent);
+      const budget = a.all ? Math.min(300, list.length) : a.inspect;
+      const queue = [...zero, ...stopped, ...rest].slice(0, budget);
+      const results = queue.length ? await inspectMany(gsc, siteUrl, queue.map((x) => x.url), extra) : [];
+      const byUrl = new Map(list.map((x) => [x.url, x]));
+      const seenButOut = results.filter((x) => !x.indexed && (byUrl.get(x.url)?.older ?? 0) > 0);
+      const notIndexed = results.filter((x) => !x.indexed);
+      const skipped = list.length - queue.length;
       return [
-        `**${siteUrl}** · ${maps.length} sitemap(s), ${int(urls.size)} URLs listed, ${int(invisible.length)} with zero impressions in ${r.startDate} to ${r.endDate} (${pct(urls.size ? invisible.length / urls.size : 0)}).`,
-        errors.length ? `\nCould not read: ${errors.join("; ")}` : "",
+        `**${siteUrl}** · ${maps.length} sitemap(s), ${int(urls.size)} URLs · impressions from ${long.startDate} to ${long.endDate}`,
+        `${int(zero.length)} never shown in search, ${int(stopped.length)} stopped showing in the last 28 days, ${int(rest.length)} still getting impressions.`,
+        errors.length ? `Could not read: ${errors.join("; ")}` : "",
         "",
-        results.length ? `**Inspection of ${results.length} of them**\n\n${inspectionTable(results)}` : invisible.length ? invisible.slice(0, 50).join("\n") : "Every sitemap URL is getting impressions.",
-        invisible.length > toInspect.length ? `\n${invisible.length - toInspect.length} more not inspected. Raise "inspect" to check more.` : "",
-      ].join("\n");
+        results.length
+          ? `**Inspected ${results.length}, riskiest first: ${notIndexed.length} not indexed**\n\n${inspectionTable(results, { name: "impr 28d / 3m", value: (x) => `${int(byUrl.get(x.url)?.recent ?? 0)} / ${int(byUrl.get(x.url)?.older ?? 0)}` })}`
+          : "Nothing inspected (inspect is 0).",
+        seenButOut.length
+          ? `\n**Dropped out of the index:** ${seenButOut.map((x) => x.url).join(", ")} had impressions before but ${seenButOut.length === 1 ? "is" : "are"} not indexed now. These are usually the most urgent.`
+          : "",
+        requestIndexingLinks(results),
+        skipped > 0 ? `\n${int(skipped)} lower-risk URLs not inspected. Raise "inspect" or pass all: true to check them too.` : "",
+      ]
+        .filter((x) => x !== "")
+        .join("\n");
     }),
   );
 
@@ -1105,12 +1244,57 @@ async function rowsAndCurve(gsc: GscClient, siteUrl: string, r: DateRange, dimen
 
 interface Inspection {
   url: string;
-  verdict: string;
-  coverage: string;
+  indexed: boolean;
+  status: string;
+  reason: string;
   crawled: string;
-  robots: string;
-  canonical: string;
+  problems: string;
   rich: string;
+  link?: string;
+}
+
+// Search Console's raw enum values read like errors ("ROBOTS_TXT_STATE_UNSPECIFIED"
+// usually just means Google has not crawled the page yet), so translate them.
+const VERDICT: Record<string, string> = { PASS: "indexed", PARTIAL: "indexed with issues", NEUTRAL: "not indexed", FAIL: "error", VERDICT_UNSPECIFIED: "unknown" };
+const ROBOTS: Record<string, string> = { DISALLOWED: "blocked by robots.txt" };
+const FETCH: Record<string, string> = {
+  SOFT_404: "soft 404 (looks empty)",
+  BLOCKED_ROBOTS_TXT: "blocked by robots.txt",
+  NOT_FOUND: "404 not found",
+  ACCESS_DENIED: "401 access denied",
+  SERVER_ERROR: "server error (5xx)",
+  REDIRECT_ERROR: "redirect error",
+  ACCESS_FORBIDDEN: "403 forbidden",
+  BLOCKED_4XX: "4xx error",
+  INTERNAL_CRAWL_ERROR: "Google crawl error",
+  INVALID_URL: "invalid URL",
+};
+const INDEXING: Record<string, string> = {
+  BLOCKED_BY_META_TAG: "noindex meta tag",
+  BLOCKED_BY_HTTP_HEADER: "noindex HTTP header",
+  BLOCKED_BY_ROBOTS_TXT: "blocked by robots.txt",
+};
+
+export function describeInspection(url: string, r: InspectionResult): Inspection {
+  const i = r.indexStatusResult ?? {};
+  const problems = new Set<string>();
+  if (i.robotsTxtState && ROBOTS[i.robotsTxtState]) problems.add(ROBOTS[i.robotsTxtState]);
+  if (i.pageFetchState && FETCH[i.pageFetchState]) problems.add(FETCH[i.pageFetchState]);
+  if (i.indexingState && INDEXING[i.indexingState]) problems.add(INDEXING[i.indexingState]);
+  if (i.googleCanonical && i.userCanonical && i.googleCanonical !== i.userCanonical) problems.add(`Google picked another canonical: ${i.googleCanonical}`);
+  if (!i.lastCrawlTime) problems.add("not crawled yet");
+  const richIssues = (r.richResultsResult?.detectedItems ?? []).flatMap((d) => (d.items ?? []).flatMap((it) => (it.issues ?? []).map((x) => `${d.richResultType}: ${x.issueMessage}`)));
+  const indexed = i.verdict === "PASS" || i.verdict === "PARTIAL";
+  return {
+    url,
+    indexed,
+    status: VERDICT[i.verdict ?? ""] ?? i.verdict?.toLowerCase() ?? "unknown",
+    reason: i.coverageState ?? "",
+    crawled: i.lastCrawlTime?.slice(0, 10) ?? "never",
+    problems: [...problems].join("; ") || "none",
+    rich: richIssues.length ? richIssues.slice(0, 2).join("; ") : (r.richResultsResult?.detectedItems ?? []).map((d) => d.richResultType).join(", "),
+    link: r.inspectionResultLink,
+  };
 }
 
 async function inspectMany(gsc: GscClient, siteUrl: string, urls: string[], extra: Extra, languageCode?: string): Promise<Inspection[]> {
@@ -1119,21 +1303,10 @@ async function inspectMany(gsc: GscClient, siteUrl: string, urls: string[], extr
   return mapLimit(urls, 5, async (url) => {
     let out: Inspection;
     try {
-      const { inspectionResult: r } = await gsc.inspect(siteUrl, url, languageCode);
-      const i = r.indexStatusResult ?? {};
-      const mismatch = i.googleCanonical && i.userCanonical && i.googleCanonical !== i.userCanonical;
-      const richIssues = (r.richResultsResult?.detectedItems ?? []).flatMap((d) => (d.items ?? []).flatMap((it) => (it.issues ?? []).map((x) => `${d.richResultType}: ${x.issueMessage}`)));
-      out = {
-        url,
-        verdict: i.verdict ?? "?",
-        coverage: i.coverageState ?? "",
-        crawled: i.lastCrawlTime?.slice(0, 10) ?? "never",
-        robots: i.robotsTxtState === "DISALLOWED" ? "BLOCKED" : i.robotsTxtState === "ALLOWED" ? "ok" : (i.robotsTxtState ?? ""),
-        canonical: mismatch ? `Google chose ${i.googleCanonical}` : i.googleCanonical ? "ok" : "",
-        rich: richIssues.length ? richIssues.slice(0, 2).join("; ") : (r.richResultsResult?.detectedItems ?? []).map((d) => d.richResultType).join(", "),
-      };
+      const { inspectionResult } = await gsc.inspect(siteUrl, url, languageCode);
+      out = describeInspection(url, inspectionResult);
     } catch (e) {
-      out = { url, verdict: "ERROR", coverage: (e as Error).message, crawled: "", robots: "", canonical: "", rich: "" };
+      out = { url, indexed: false, status: "error", reason: (e as Error).message, crawled: "", problems: "", rich: "" };
     }
     doneCount++;
     if (token !== undefined) {
@@ -1143,8 +1316,27 @@ async function inspectMany(gsc: GscClient, siteUrl: string, urls: string[], extr
   });
 }
 
-function inspectionTable(results: Inspection[]): string {
-  return table(["url", "verdict", "coverage", "last crawl", "robots", "canonical", "rich results"], results.map((x) => [x.url, x.verdict, x.coverage, x.crawled, x.robots, x.canonical, x.rich]));
+function inspectionTable(results: Inspection[], extraCol?: { name: string; value: (x: Inspection) => string }): string {
+  const sorted = [...results].sort((a, b) => Number(a.indexed) - Number(b.indexed));
+  return table(
+    ["url", "status", "reason", "last crawl", "problems", ...(extraCol ? [extraCol.name] : []), "rich results"],
+    sorted.map((x) => [x.url, x.status, x.reason, x.crawled, x.problems, ...(extraCol ? [extraCol.value(x)] : []), x.rich]),
+  );
+}
+
+/**
+ * The Search Console API cannot request indexing (Google only allows that in
+ * the web UI, apart from the Indexing API for job and livestream pages), so
+ * hand over the exact inspection page where the button lives.
+ */
+function requestIndexingLinks(results: Inspection[]): string {
+  const notIndexed = results.filter((x) => !x.indexed && x.link);
+  if (!notIndexed.length) return "";
+  return [
+    "",
+    `**To ask Google to index these**, open each link and click "Request indexing" (Google does not allow this through the API):`,
+    ...notIndexed.slice(0, 25).map((x) => `- ${x.url}: ${x.link}`),
+  ].join("\n");
 }
 
 async function mapLimit<T, R>(items: T[], n: number, fn: (t: T) => Promise<R>): Promise<R[]> {

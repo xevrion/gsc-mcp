@@ -41,9 +41,15 @@ export function daysBetween(range: DateRange): number {
   return Math.round((parse(range.endDate).getTime() - parse(range.startDate).getTime()) / DAY) + 1;
 }
 
+/**
+ * Turns a preset or custom range into dates. Presets end at `lastFinal`, the
+ * newest finalized day Search Console actually has for the site, when known;
+ * otherwise at a conservative three days back.
+ */
 export function resolveRange(
   opts: { range?: string; startDate?: string; endDate?: string; fresh?: boolean },
   now: Date = new Date(),
+  lastFinal?: string,
 ): DateRange {
   let { startDate, endDate } = opts;
   const range = opts.range?.trim();
@@ -55,7 +61,11 @@ export function resolveRange(
   }
   if (range && !(RANGE_PRESETS as readonly string[]).includes(range)) throw new Error(`Unknown range "${range}". Use ${RANGE_PRESETS.join(", ")}, or "YYYY-MM-DD..YYYY-MM-DD".`);
   const days = PRESET_DAYS[(range as RangePreset) || "last28d"];
-  const end = new Date(pacificToday(now).getTime() - (opts.fresh ? 1 : DATA_LAG_DAYS) * DAY);
+  const end = opts.fresh
+    ? new Date(pacificToday(now).getTime() - DAY)
+    : lastFinal
+      ? parse(lastFinal)
+      : new Date(pacificToday(now).getTime() - DATA_LAG_DAYS * DAY);
   const start = new Date(end.getTime() - (days - 1) * DAY);
   return { startDate: fmt(start), endDate: fmt(end) };
 }

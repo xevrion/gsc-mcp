@@ -40,6 +40,7 @@ interface Pair {
   ctrFactor: number;
   trend: number; // fractional change per year, negative decays
   branded: boolean;
+  stopDaysAgo?: number; // no impressions after this many days ago (a page that fell out of the index)
 }
 
 const PAGES: [string, string[], Partial<Pair>?][] = [
@@ -115,6 +116,15 @@ function pairs(): Pair[] {
     const base = out.find((p) => p.query === q)!;
     out.push({ ...base, page: ORIGIN + path, daily: base.daily * rel, position, ctrFactor: base.ctrFactor * 0.8 });
   }
+  // Real-world mess the tools should handle: Google's jump links to sections of
+  // the home page, an http:// duplicate, a tracking-parameter URL, and a page
+  // that quietly dropped out of the index a month ago.
+  const home = out.find((p) => p.query === "brewguide")!;
+  for (const frag of ["#guides", "#reviews", "#newsletter"]) out.push({ ...home, page: ORIGIN + "/" + frag, daily: 4, ctrFactor: 0.02 });
+  out.push({ ...home, page: "http://brewguide.coffee/", daily: 0.6 });
+  out.push({ ...home, page: ORIGIN + "/?utm_source=newsletter", daily: 0.3 });
+  out.push({ query: "espresso vs drip coffee", page: ORIGIN + "/blog/espresso-vs-drip", daily: 30, position: 9, ctrFactor: 1, trend: 0, branded: false, stopDaysAgo: 34 });
+  out.push({ query: "espresso vs drip caffeine", page: ORIGIN + "/blog/espresso-vs-drip", daily: 12, position: 11, ctrFactor: 1, trend: 0, branded: false, stopDaysAgo: 34 });
   // A long tail of low-volume queries so totals look like a real site.
   const tails = ["near me", "reddit", "for beginners", "uk", "2026", "without scale", "tips", "vs", "best", "cheap"];
   for (const [path, queries] of PAGES.slice(1)) {
@@ -179,7 +189,10 @@ function analytics(body: any): { rows: any[] } {
   const filters: Filter[] = body.dimensionFilterGroups?.[0]?.filters ?? [];
   const lists: { dimension: string; values: string[] }[] = body.filterLists ?? [];
   const start = Date.parse(body.startDate + "T00:00:00Z");
-  const end = Date.parse(body.endDate + "T00:00:00Z");
+  // Like Search Console: finalized data stops two days back, fresh data reaches today.
+  const todayUtc = Date.parse(new Date().toISOString().slice(0, 10) + "T00:00:00Z");
+  const newest = body.dataState === "all" || body.dataState === "hourly_all" ? todayUtc : todayUtc - 2 * DAY;
+  const end = Math.min(Date.parse(body.endDate + "T00:00:00Z"), newest);
   const today = Date.now();
   const typeScale = body.type === "image" ? 0.18 : body.type === "video" ? 0.04 : body.type === "discover" ? 0.3 : body.type && body.type !== "web" ? 0.02 : 1;
   const hourly = dims.includes("hour");
@@ -202,6 +215,7 @@ function analytics(body: any): { rows: any[] } {
         if (ctry && !filters.filter((f) => f.dimension === "country").every((f) => matches(ctry, f))) continue;
         if (ctry && lists.some((l) => l.dimension === "country" && !l.values.includes(ctry))) continue;
         for (let t = start; t <= end; t += DAY) {
+          if (p.stopDaysAgo !== undefined && (todayUtc - t) / DAY < p.stopDaysAgo) continue;
           const yearsAgo = (today - t) / (365 * DAY);
           const dow = new Date(t).getUTCDay();
           const season = dow === 0 || dow === 6 ? 0.82 : 1.06;
@@ -251,6 +265,9 @@ function inspect(url: string) {
   const path = url.replace(ORIGIN, "");
   const known = PAGES.find(([p]) => p === path);
   const lastCrawl = new Date(Date.now() - 4 * DAY).toISOString();
+  if (path === "/blog/espresso-vs-drip") {
+    return { verdict: "NEUTRAL", coverageState: "Crawled - currently not indexed", robotsTxtState: "ALLOWED", indexingState: "INDEXING_ALLOWED", lastCrawlTime: new Date(Date.now() - 36 * DAY).toISOString(), pageFetchState: "SUCCESSFUL", googleCanonical: url, userCanonical: url };
+  }
   if (path.includes("old-iced-coffee")) {
     return {
       verdict: "NEUTRAL",
@@ -275,7 +292,7 @@ function inspect(url: string) {
       userCanonical: url,
     };
   }
-  if (!known) return { noRich: true, verdict: "NEUTRAL", coverageState: "URL is unknown to Google", robotsTxtState: "ALLOWED", indexingState: "INDEXING_ALLOWED", pageFetchState: "PAGE_FETCH_STATE_UNSPECIFIED" };
+  if (!known) return { noRich: true, verdict: "NEUTRAL", coverageState: "URL is unknown to Google", robotsTxtState: "ROBOTS_TXT_STATE_UNSPECIFIED", indexingState: "INDEXING_STATE_UNSPECIFIED", pageFetchState: "PAGE_FETCH_STATE_UNSPECIFIED" };
   return { verdict: "PASS", coverageState: "Submitted and indexed", robotsTxtState: "ALLOWED", indexingState: "INDEXING_ALLOWED", lastCrawlTime: lastCrawl, pageFetchState: "SUCCESSFUL", googleCanonical: url, userCanonical: url, sitemap: [ORIGIN + "/sitemap.xml"] };
 }
 
@@ -284,7 +301,7 @@ function json(data: unknown, status = 200): Response {
 }
 
 export function demoSitemapXml(): string {
-  const urls = [...PAGES.map(([p]) => ORIGIN + p), ORIGIN + "/blog/turkish-coffee-guide", ORIGIN + "/blog/coffee-storage-tips"];
+  const urls = [...PAGES.map(([p]) => ORIGIN + p), ORIGIN + "/blog/espresso-vs-drip", ORIGIN + "/blog/turkish-coffee-guide", ORIGIN + "/blog/coffee-storage-tips"];
   return `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${urls.map((u) => `<url><loc>${u}</loc></url>`).join("")}</urlset>`;
 }
 
@@ -306,7 +323,7 @@ export const demoFetch: typeof fetch = async (input, init) => {
     const rich = noRich ? undefined : body.inspectionUrl.includes("/reviews/")
       ? { verdict: "FAIL", detectedItems: [{ richResultType: "Review snippets", items: [{ name: "Review", issues: [{ issueMessage: "Missing field \"itemReviewed\"", severity: "ERROR" }] }] }] }
       : { verdict: "PASS", detectedItems: [{ richResultType: "Breadcrumbs", items: [{ name: "Unnamed item" }] }] };
-    return json({ inspectionResult: { inspectionResultLink: "https://search.google.com/search-console/inspect", indexStatusResult: status, mobileUsabilityResult: { verdict: "PASS" }, richResultsResult: rich } });
+    return json({ inspectionResult: { inspectionResultLink: `https://search.google.com/search-console/inspect?resource_id=${encodeURIComponent(DEMO_SITE)}&id=${encodeURIComponent(body.inspectionUrl)}`, indexStatusResult: status, mobileUsabilityResult: { verdict: "PASS" }, richResultsResult: rich } });
   }
   if (p.endsWith("/sitemaps")) {
     return json({

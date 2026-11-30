@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.1.3
+
+Fixes from real-world feedback on hatchzip.dev:
+
+- `audit_indexing` no longer skips pages that get a few impressions. It inspects the riskiest URLs first (never shown, then impressions that stopped in the last 28 days, then the least seen), shows each page's recent and 3-month impressions, calls out pages that dropped out of the index, and accepts `all: true`.
+- Not-indexed pages come with the Search Console link where "Request indexing" lives, since the API cannot do it.
+- Jump-link URLs (`/#download`) are folded out of page results instead of listed as separate pages, which also removes false cannibalization. `keepJumpLinks` brings them back in `search_analytics`. `http://`, `www.` and tracking-parameter duplicates are flagged in `site_overview`.
+- `brand_split` finds misspellings of your brand in your own queries ("hachzip", "hatczip") and counts them as branded.
+- URL inspection reads in plain English ("not crawled yet", "noindex meta tag") instead of raw values like `ROBOTS_TXT_STATE_UNSPECIFIED`.
+- Date presets end on the newest day Search Console has finalized for the site, asked from Google instead of assuming a 3-day lag.
+- New `query_report`: one query's position and clicks over time, the pages that rank for it, devices and countries.
+- `page_report` takes `since` to compare the days after a date (a site update, say) with the days before.
+
 ## 0.1.2
 
 - Fix Google sign-in failing with `redirect_uri_mismatch` for some users. The browser and the AI assistant now get a short local link (`http://127.0.0.1:<port>/`) that forwards to Google, so the long sign-in URL can no longer be mangled by Windows `cmd` or by being retyped in a chat. On Windows the browser is opened with `rundll32` instead of `cmd start`.
